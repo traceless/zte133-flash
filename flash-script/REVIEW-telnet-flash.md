@@ -64,7 +64,7 @@ sysupgrade 把正式 kernel 写到 `0x700000` 后自动重启，同一条 bootcm
 | --- | --- | --- |
 | 1 | 自检/巡检：本地镜像 sha256、telnet、`/proc/mtd`、空间 | 无 |
 | 2 | 备份 env 到 `back/env.orig.*.bin`；选择 `1`（已有全片备份）或 `2`（无备份，接受风险，稍后在 initramfs 里拉） | 无硬依赖，可随时重跑；若 env 已改会提示 |
-| 3 | 单次 `wget` 上传 initramfs 到 `/upgtempfile/initramfs.bin`（实测 39 MiB 约 8 秒） | 无硬依赖；未确认备份只提示 |
+| 3 | 单次 `wget` 上传 initramfs 到 `/upgtempfile/initramfs.bin`（实测 39 MiB 约 9 秒；每 0.5 秒轮询文件大小显示进度） | 无硬依赖；未确认备份只提示 |
 | 4 | 擦 `0x3F00000` 起 40 MiB，按 2 MiB 分块写入并显示进度，最后回读 md5 | 自动检查远端文件 sha256；不符则提示先做第 3 步 |
 | 5 | 写 bootcmd，回读校验 | 未记录第 4 步时警告但不阻止；写前自动备份当前 env |
 | 6 | `reboot`，等待 80/22/7681 开放 | 读取当前 env，bootcmd 不含 `0x3f00000` 时警告 |

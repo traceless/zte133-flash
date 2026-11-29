@@ -216,10 +216,32 @@ def upload(t, ip, port, local, remote):
             os.symlink(local.resolve(), link)
             created = True
         print(f"[upload] {local.name}  {size / 1048576:.2f} MiB ...")
-        out = t.run(f"rm -f {remote}; wget -T 60 -O {remote} "
-                    f"http://{ip}:{port}/{local.name} || echo FAIL", 600)
-        if "FAIL" in out:
-            raise RuntimeError(f"上传失败: {out[-200:]}")
+        t.run(f"rm -f {remote} /tmp/up.rc; "
+              f"(wget -T 60 -O {remote} http://{ip}:{port}/{local.name}; "
+              f"echo RC=$? > /tmp/up.rc) & echo STARTED", 30)
+        rc = None
+        last_pct = -1
+        deadline = time.time() + 300
+        while True:
+            out = t.run(f"cat /tmp/up.rc 2>/dev/null; wc -c < {remote} 2>/dev/null", 30)
+            m = re.search(r"RC=(\d+)", out)
+            nums = re.findall(r"(?m)^\s*(\d+)\s*$", out)
+            cur = int(nums[-1]) if nums else 0
+            pct = min(cur * 100 // size, 100)
+            if pct >= last_pct + 5 or m:
+                filled = pct * 20 // 100
+                print(f"  [{'#' * filled}{'-' * (20 - filled)}] {pct:3d}%  "
+                      f"{cur / 1048576:.1f}/{size / 1048576:.1f} MiB")
+                last_pct = pct
+            if m:
+                rc = int(m.group(1))
+                break
+            if time.time() > deadline:
+                raise RuntimeError("上传超时")
+            time.sleep(0.5)
+        t.run("rm -f /tmp/up.rc", 30)
+        if rc != 0:
+            raise RuntimeError(f"wget 失败 rc={rc}")
         got = t.run(f"sha256sum {remote}", 120)
         if sha256(local) not in got:
             raise RuntimeError("上传 sha256 不一致")
