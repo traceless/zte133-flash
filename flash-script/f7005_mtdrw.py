@@ -5,7 +5,7 @@ F7005MV3 telnet + mtdrw 简单工具
 
 它只做 telnet 能可靠做到的事：
   probe              查看分区 / 环境变量 / 空间
-  upload <本地> <远端> 分块上传文件（设备大文件传输会被 reset，故 128KiB 分块）
+  upload <本地> <远端> 单次 wget 上传文件
   erase  <off> <len>  mtdrw erase /dev/mtd0
   write  <off> <远端> mtdrw write /dev/mtd0（需 --erase 先擦）
   read   <off> <len>  读回并打印 md5
@@ -38,7 +38,6 @@ from pathlib import Path
 
 DEV = "192.168.1.1"
 PASS = "Zte521"
-CHUNK = 128 * 1024
 WORK = Path(__file__).resolve().parent / "work"
 BACK = Path(__file__).resolve().parent / "back"
 STAGE = WORK / "stage"
@@ -202,45 +201,31 @@ def ensure_mtdrw(t, ip=None, port=None):
 
 
 def upload(t, ip, port, local, remote):
-    """128KiB 分块上传：设备侧大文件单连接会被 reset。"""
+    """单次 wget 上传；实测 39MiB 约 8 秒。"""
     local = Path(local)
     size = local.stat().st_size
     if not size:
         raise RuntimeError(f"空文件: {local}")
-    name = "up_" + hashlib.md5(str(local).encode()).hexdigest()[:8]
-    n = (size + CHUNK - 1) // CHUNK
     STAGE.mkdir(parents=True, exist_ok=True)
-    for old in STAGE.glob("up_*"):
-        old.unlink(missing_ok=True)
-    tmp = f"/upgtempfile/{name}"
-    print(f"[upload] {local.name}  {size / 1048576:.2f} MiB，{n} 块 x 128 KiB")
-    batch = 8
-    done = 0
+    link = STAGE / local.name
+    created = False
     try:
-        with open(local, "rb") as f:
-            for i in range(n):
-                (STAGE / f"{name}.{i:05d}").write_bytes(f.read(CHUNK))
-        t.run(f"rm -f {tmp}.* {remote}", 30)
-        for start in range(0, n, batch):
-            end = min(start + batch, n)
-            out = t.run(
-                f"i={start}; while [ $i -lt {end} ]; do "
-                f"f={name}.$(printf %05d $i); "
-                f"wget -q -T 15 -O {tmp}.$f http://{ip}:{port}/$f || {{ echo FAIL $i; break; }}; "
-                f"i=$((i+1)); done; echo OK", timeout=900)
-            if "FAIL" in out:
-                raise RuntimeError(f"上传失败: {out[-200:]}")
-            done = end
-            pct = done * 100 // n
-            cur = min(done * CHUNK, size)
-            print(f"  {pct:3d}%  {cur / 1048576:.1f}/{size / 1048576:.1f} MiB  ({done}/{n})")
-        print()
-        out = t.run(f"cat {tmp}.* > {remote}; rm -f {tmp}.*; sha256sum {remote}", 600)
-        if sha256(local) not in out:
+        if local.resolve().parent != STAGE.resolve():
+            if link.exists() or link.is_symlink():
+                link.unlink()
+            os.symlink(local.resolve(), link)
+            created = True
+        print(f"[upload] {local.name}  {size / 1048576:.2f} MiB ...")
+        out = t.run(f"rm -f {remote}; wget -T 60 -O {remote} "
+                    f"http://{ip}:{port}/{local.name} || echo FAIL", 600)
+        if "FAIL" in out:
+            raise RuntimeError(f"上传失败: {out[-200:]}")
+        got = t.run(f"sha256sum {remote}", 120)
+        if sha256(local) not in got:
             raise RuntimeError("上传 sha256 不一致")
     finally:
-        for i in range(n):
-            (STAGE / f"{name}.{i:05d}").unlink(missing_ok=True)
+        if created:
+            link.unlink(missing_ok=True)
     print(f"[ok] 已上传 {local} -> {remote} ({size} B)")
 
 

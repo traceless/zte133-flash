@@ -16,7 +16,7 @@
 | initramfs | 40,924,236 B = **39.03 MiB**，sha256 `2ecbf556…d518175` |
 | sysupgrade | 35,850,541 B，sha256 `6c9efb04…82cb8882` |
 | 内存盘 | `/tmp` 15 MiB，`/upgtempfile` 100 MiB |
-| 大文件传输 | 单连接会在 0.5–6 MiB 处被 reset，必须 128 KiB 分块 |
+| 大文件传输 | 实测单次 `wget` 39 MiB 约 8 秒、sha256 正常，改为单次上传；如现场再中断，再改 5 MiB 分块 |
 | U-Boot | 无 `||`；有 `;`、`mtd read`、`zxboot`；`fdt_high=84000000` |
 | 环境块 | mtd1@0x280000，128 KiB；`[0:4]` CRC32 **小端**，覆盖后 0x1FFFC 字节；`key=value\0`，双 NUL 结束，其余补 0x00 |
 | env 擦写 | 已实测：读原块 → erase → 写回 → 回读，md5 均为 `f44da399…bb55e6`；CRC 头 `07 5f a5 1e`、`bootcmd=zxboot` 不变 |
@@ -64,7 +64,7 @@ sysupgrade 把正式 kernel 写到 `0x700000` 后自动重启，同一条 bootcm
 | --- | --- | --- |
 | 1 | 自检/巡检：本地镜像 sha256、telnet、`/proc/mtd`、空间 | 无 |
 | 2 | 备份 env 到 `back/env.orig.*.bin`；选择 `1`（已有全片备份）或 `2`（无备份，接受风险，稍后在 initramfs 里拉） | 无硬依赖，可随时重跑；若 env 已改会提示 |
-| 3 | 128 KiB 分块上传 initramfs 到 `/upgtempfile/initramfs.bin` | 无硬依赖；未确认备份只提示 |
+| 3 | 单次 `wget` 上传 initramfs 到 `/upgtempfile/initramfs.bin`（实测 39 MiB 约 8 秒） | 无硬依赖；未确认备份只提示 |
 | 4 | 擦 `0x3F00000` 起 40 MiB，按 2 MiB 分块写入并显示进度，最后回读 md5 | 自动检查远端文件 sha256；不符则提示先做第 3 步 |
 | 5 | 写 bootcmd，回读校验 | 未记录第 4 步时警告但不阻止；写前自动备份当前 env |
 | 6 | `reboot`，等待 80/22/7681 开放 | 读取当前 env，bootcmd 不含 `0x3f00000` 时警告 |
@@ -82,7 +82,7 @@ sysupgrade 把正式 kernel 写到 `0x700000` 后自动重启，同一条 bootcm
 5. **`mtd read spi-nand0` 语法**：env 中 `mtdids=nand0=spi-nand0`，但未实际上机执行过 bootcmd。
 6. **initramfs 登录方式**：空密码 SSH 未验证；不行就走 ttyd 7681。
 7. **sysupgrade 自定义布局**：需在 initramfs 内确认 `/proc/mtd` 后才执行；`platform.sh` 的 `CI_KERNPART=kernel`、UBI 卷名未离线验证。
-8. **传输 reset**：分块是实测结论，不是保险；每块 sha256 校验，失败即停。
+8. **传输**：单次 `wget` 实测 39 MiB/8 秒，成功后校验 sha256；若现场再出现中断，再改 5 MiB 分块。
 
 ---
 
