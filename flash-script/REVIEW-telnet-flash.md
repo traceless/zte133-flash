@@ -60,14 +60,14 @@ sysupgrade 把正式 kernel 写到 `0x700000` 后自动重启，同一条 bootcm
 
 ## 三、执行流程（菜单 1–6）
 
-| 步 | 动作 | 门槛 |
+| 步 | 动作 | 检查/依赖 |
 | --- | --- | --- |
 | 1 | 自检/巡检：本地镜像 sha256、telnet、`/proc/mtd`、空间 | 无 |
-| 2 | 备份 env 到 `work/env.orig.*.bin`，记录 u-boot 指纹 | 需第 1 步 |
-| 3 | 128 KiB 分块上传 initramfs 到 `/upgtempfile/initramfs.bin` | 需确认已有全片备份 |
-| 4 | 擦 `0x3F00000` 起 40 MiB，写入并回读 md5 | 需 1/2/3 |
-| 5 | 写 bootcmd，回读校验 | 需第 4 步 |
-| 6 | `reboot`，等待 80/22/7681 开放 | 需第 5 步 |
+| 2 | 备份 env 到 `back/env.orig.*.bin`；选择 `1`（已有全片备份）或 `2`（无备份，接受风险，稍后在 initramfs 里拉） | 无硬依赖，可随时重跑；若 env 已改会提示 |
+| 3 | 128 KiB 分块上传 initramfs 到 `/upgtempfile/initramfs.bin` | 无硬依赖；未确认备份只提示 |
+| 4 | 擦 `0x3F00000` 起 40 MiB，按 2 MiB 分块写入并显示进度，最后回读 md5 | 自动检查远端文件 sha256；不符则提示先做第 3 步 |
+| 5 | 写 bootcmd，回读校验 | 未记录第 4 步时警告但不阻止；写前自动备份当前 env |
+| 6 | `reboot`，等待 80/22/7681 开放 | 读取当前 env，bootcmd 不含 `0x3f00000` 时警告 |
 
 第 6 步重启后菜单结束。用浏览器打开 `http://192.168.1.1`（或 `:7681`），在 initramfs 网页里上传 sysupgrade 固件并刷机，之后不再需要脚本。
 
@@ -91,7 +91,7 @@ sysupgrade 把正式 kernel 写到 `0x700000` 后自动重启，同一条 bootcm
 | 时点 | 回滚方式 |
 | --- | --- |
 | 第 5 步之前 | env 未动，直接不重启即可 |
-| 第 5 步之后、第 8 步之前 | `f7005_env.py restore work/env.orig.*.bin --write --i-have-ttl`，或 `set-bootcmd --value zxboot`；kernel1/rootfs1 未动，`zxboot` 可回原厂 |
+| 第 5 步之后、第 8 步之前 | `f7005_env.py restore back/env.orig.*.bin --write --i-have-ttl`，或 `set-bootcmd --value zxboot`；kernel1/rootfs1 未动，`zxboot` 可回原厂 |
 | `ubiformat` 之后 | 只能 TTL + 刷回全片备份 |
 
 ---
@@ -114,7 +114,7 @@ python3 f7005_env.py show
 python3 f7005_env.py backup
 python3 f7005_env.py set-bootcmd                              # 只预览
 python3 f7005_env.py set-bootcmd --write --i-have-ttl
-python3 f7005_env.py restore work/env.orig.20260101-120000.bin --write --i-have-ttl
+python3 f7005_env.py restore back/env.orig.20260101-120000.bin --write --i-have-ttl
 ```
 
 env 块格式（已实机验证）：

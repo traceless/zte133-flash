@@ -40,6 +40,7 @@ DEV = "192.168.1.1"
 PASS = "Zte521"
 CHUNK = 128 * 1024
 WORK = Path(__file__).resolve().parent / "work"
+BACK = Path(__file__).resolve().parent / "back"
 STAGE = WORK / "stage"
 MTDRW = Path(os.environ.get("F7005_MTDRW", Path(__file__).resolve().parent.parent / "mtdrw" / "mtdrw"))
 
@@ -130,6 +131,18 @@ def port_free(p):
         s.close()
 
 
+def host_ip():
+    """本机连到设备时使用的源地址（自动检测，不是写死的）。"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((DEV, 23))
+        return s.getsockname()[0]
+    except OSError:
+        return "0.0.0.0"
+    finally:
+        s.close()
+
+
 def start_http():
     STAGE.mkdir(parents=True, exist_ok=True)
     port = next(p for p in range(8000, 8040) if port_free(p))
@@ -142,11 +155,8 @@ def start_http():
             break
         except OSError:
             time.sleep(0.1)
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.connect((DEV, 23))
-    ip = s.getsockname()[0]
-    s.close()
-    print(f"[http] {ip}:{port}")
+    ip = host_ip()
+    print(f"[http] 本机 {ip}:{port}（设备将回连这个地址）")
     return p, ip, port
 
 
@@ -195,45 +205,81 @@ def upload(t, ip, port, local, remote):
     """128KiB 分块上传：设备侧大文件单连接会被 reset。"""
     local = Path(local)
     size = local.stat().st_size
+    if not size:
+        raise RuntimeError(f"空文件: {local}")
     name = "up_" + hashlib.md5(str(local).encode()).hexdigest()[:8]
     n = (size + CHUNK - 1) // CHUNK
-    with open(local, "rb") as f:
-        for i in range(n):
-            (STAGE / f"{name}.{i:05d}").write_bytes(f.read(CHUNK))
+    STAGE.mkdir(parents=True, exist_ok=True)
+    for old in STAGE.glob("up_*"):
+        old.unlink(missing_ok=True)
     tmp = f"/upgtempfile/{name}"
-    out = t.run(f"""rm -f {tmp}.* {remote}
-i=0
-while [ $i -lt {n} ]; do
-  f={name}.$(printf %05d $i)
-  wget -q -O {tmp}.$f http://{ip}:{port}/$f || {{ echo FAIL $i; break; }}
-  i=$((i+1))
-done
-cat {tmp}.* > {remote}
-rm -f {tmp}.*
-sha256sum {remote}
-""", timeout=1800)
-    print(out[-300:])
-    if sha256(local) not in out:
-        sys.exit("上传 sha256 不一致")
-    for i in range(n):
-        (STAGE / f"{name}.{i:05d}").unlink(missing_ok=True)
+    print(f"[upload] {local.name}  {size / 1048576:.2f} MiB，{n} 块 x 128 KiB")
+    batch = 8
+    done = 0
+    try:
+        with open(local, "rb") as f:
+            for i in range(n):
+                (STAGE / f"{name}.{i:05d}").write_bytes(f.read(CHUNK))
+        t.run(f"rm -f {tmp}.* {remote}", 30)
+        for start in range(0, n, batch):
+            end = min(start + batch, n)
+            out = t.run(
+                f"i={start}; while [ $i -lt {end} ]; do "
+                f"f={name}.$(printf %05d $i); "
+                f"wget -q -T 15 -O {tmp}.$f http://{ip}:{port}/$f || {{ echo FAIL $i; break; }}; "
+                f"i=$((i+1)); done; echo OK", timeout=900)
+            if "FAIL" in out:
+                raise RuntimeError(f"上传失败: {out[-200:]}")
+            done = end
+            pct = done * 100 // n
+            cur = min(done * CHUNK, size)
+            print(f"  {pct:3d}%  {cur / 1048576:.1f}/{size / 1048576:.1f} MiB  ({done}/{n})")
+        print()
+        out = t.run(f"cat {tmp}.* > {remote}; rm -f {tmp}.*; sha256sum {remote}", 600)
+        if sha256(local) not in out:
+            raise RuntimeError("上传 sha256 不一致")
+    finally:
+        for i in range(n):
+            (STAGE / f"{name}.{i:05d}").unlink(missing_ok=True)
     print(f"[ok] 已上传 {local} -> {remote} ({size} B)")
 
 
 def write_range(t, off, remote, length, erase_first):
     if erase_first:
         step = 8 * 1024 * 1024
+        total = (length + step - 1) // step
         i = 0
         while i * step < length:
             ln = min(step, length - i * step)
             out = t.run(f"/tmp/mtdrw erase /dev/mtd0 {off + i * step} {ln}", 300)
             if "error" in out.lower():
-                sys.exit(f"erase 失败 @0x{off + i * step:x}: {out}")
+                raise RuntimeError(f"erase 失败 @0x{off + i * step:x}: {out}")
             i += 1
-        print("[ok] erase 完成")
-    out = t.run(f"/tmp/mtdrw write /dev/mtd0 {off} {length} {remote}", 1200)
-    if "error" in out.lower():
-        sys.exit("write 失败: " + out)
+            print(f"  擦除 {i}/{total}")
+    wchunk = 2 * 1024 * 1024
+    n = (length + wchunk - 1) // wchunk
+    try:
+        t.run("rm -f /upgtempfile/k2.* /upgtempfile/up_*", 30)
+        out = t.run(
+            f"i=0; while [ $i -lt {n} ]; do "
+            f"dd if={remote} of=/upgtempfile/k2.$i bs=1048576 skip=$((i*2)) count=2 "
+            f"2>/dev/null || echo DDFAIL; i=$((i+1)); done; echo OK", 600)
+        if "DDFAIL" in out:
+            raise RuntimeError("设备侧分块失败")
+        for i in range(n):
+            clen = min(wchunk, length - i * wchunk)
+            out = t.run(f"/tmp/mtdrw write /dev/mtd0 {off + i * wchunk} {clen} "
+                        f"/upgtempfile/k2.{i}", 300)
+            if "error" in out.lower():
+                raise RuntimeError(f"write 失败 @0x{off + i * wchunk:x}: {out}")
+            pct = (i + 1) * 100 // n
+            cur = min((i + 1) * wchunk, length)
+            filled = pct * 20 // 100
+            print(f"  [{'#' * filled}{'-' * (20 - filled)}] {pct:3d}%  "
+                  f"{cur / 1048576:.1f}/{length / 1048576:.1f} MiB")
+    finally:
+        t.run("rm -f /upgtempfile/k2.*", 60)
+    print("  回读校验中...")
     got = t.run(f"/tmp/mtdrw read /dev/mtd0 {off} {length} /upgtempfile/verify.bin; "
                 f"md5sum /upgtempfile/verify.bin | cut -d' ' -f1; rm -f /upgtempfile/verify.bin", 1200)
     print(f"[verify] {got.splitlines()[0] if got else '?'}")

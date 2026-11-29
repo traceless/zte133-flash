@@ -18,7 +18,7 @@ from pathlib import Path
 from f7005_env import (
     DEFAULT_BOOTCMD, ENV_OFF, Dev, build_env, read_env_block, write_env_block,
 )
-from f7005_mtdrw import WORK, md5, sha256, upload, write_range
+from f7005_mtdrw import BACK, host_ip, md5, sha256, upload, write_range
 
 BASE = Path(__file__).resolve().parent
 FW_DIR = BASE.parent / "F7005MV3-openwrt"
@@ -33,6 +33,7 @@ class State:
     uploaded: bool = False
     kernel2: bool = False
     env: bool = False
+    risk: bool = False
     initramfs: Path | None = None
 
 
@@ -64,15 +65,6 @@ def confirm(what):
     return input("输入大写 YES 继续: ").strip() == "YES"
 
 
-def gate(*flags):
-    names = {0: "probed", 1: "backed_up", 2: "uploaded", 3: "kernel2", 4: "env"}
-    missing = [names[i] for i, f in enumerate(flags) if not f]
-    if missing:
-        print(f"!! 前置步骤未完成: {', '.join(missing)}")
-        return False
-    return True
-
-
 def step1():
     print("\n== 1 自检 / 巡检 ==")
     ini = find_one("*initramfs.itb")
@@ -101,33 +93,44 @@ def step1():
 
 def step2():
     print("\n== 2 备份 ==")
-    if not S.probed:
-        print("!! 先做第 1 步")
-        return
     d = Dev(need_http=False)
     try:
         blob, pairs, endian = read_env_block(d.t)
-        bak = WORK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
+        cur = next((v.decode("latin1") for k, v in pairs if k == b"bootcmd"), "<none>")
+        if cur != "zxboot":
+            print(f"!! 当前 bootcmd 已是: {cur}")
+            print("!! 这份备份是修改后的 env，不是原厂值；原厂备份见 back/env.orig.*")
+        bak = BACK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
         bak.parent.mkdir(parents=True, exist_ok=True)
         bak.write_bytes(blob)
         print(f"env 已备份: {bak}  md5={md5(bak)}")
         out = d.t.run(
             "/tmp/mtdrw read /dev/mtd0 0x0 0x300000 /upgtempfile/uboot.bin; "
             "md5sum /upgtempfile/uboot.bin; rm -f /upgtempfile/uboot.bin", 120)
-        print("u-boot 3MiB 指纹:", out.strip().splitlines()[0] if out.strip() else "?")
+        m = re.search(r"[0-9a-f]{32}", out)
+        print("u-boot 3MiB 指纹:", m.group(0) if m else "?")
     finally:
         d.close()
     print("\n注意：以上只是 env 备份 + u-boot 指纹，不是全片备份。")
     print("全片 256MiB 备份请用 TTL/编程器，或在刷机前另行完成。")
-    if input("已确认有可用的原厂全片备份？输入 BACKUP-DONE: ").strip() == "BACKUP-DONE":
+    print("  1 = 我已经有可用的全片备份")
+    print("  2 = 没有全片备份，接受风险继续；")
+    print("      之后必须在 initramfs 里先拉全片备份，再 sysupgrade")
+    ans = input("请选择 [1/2]: ").strip()
+    if ans == "1":
         S.backed_up = True
+        S.risk = False
+    elif ans == "2":
+        S.backed_up = True
+        S.risk = True
+    else:
+        print("!! 未选择，第 2 步未完成")
 
 
 def step3():
     print("\n== 3 上传 initramfs ==")
     if not S.backed_up:
-        print("!! 先做第 2 步并确认已有全片备份")
-        return
+        print("提示：本会话未做第 2 步/未确认全片备份；上传只写 tmpfs，不碰 flash。")
     p = ask_path("initramfs.itb", find_one("*initramfs.itb"))
     if not p:
         return
@@ -145,17 +148,21 @@ def step3():
 
 def step4():
     print("\n== 4 写 initramfs 到 kernel2 ==")
-    if not gate(S.probed, S.backed_up, S.uploaded):
-        return
-    p = S.initramfs or find_one("*initramfs.itb")
+    p = S.initramfs or ask_path("initramfs.itb", find_one("*initramfs.itb"))
     size = p.stat().st_size if p else 0
     if not size:
         print("!! 找不到本地 initramfs，无法比对 md5")
         return
-    if not confirm(f"擦除 0x{KERNEL2_OFF:x} 起 40MiB，并写入 {size} B"):
-        return
     d = Dev(need_http=False)
     try:
+        out = d.t.run("sha256sum /upgtempfile/initramfs.bin", 60)
+        if sha256(p) not in out:
+            print("!! 远端 /upgtempfile/initramfs.bin 不存在或校验不符，请先执行第 3 步")
+            return
+        if not S.backed_up:
+            print("提示：本会话未确认全片备份；写 kernel2 不动 kernel1，可回退。")
+        if not confirm(f"擦除 0x{KERNEL2_OFF:x} 起 40MiB，并写入 {size} B"):
+            return
         out = write_range(d.t, KERNEL2_OFF, "/upgtempfile/initramfs.bin", size, True)
         if md5(p) not in out:
             print("!! 回读 md5 不一致")
@@ -168,8 +175,8 @@ def step4():
 
 def step5():
     print("\n== 5 写 bootcmd ==")
-    if not gate(S.kernel2):
-        return
+    if not S.kernel2:
+        print("!! 本会话未记录第 4 步完成；请确认 kernel2 已写入，否则重启后 initramfs 起不来。")
     d = Dev()
     try:
         blob, pairs, endian = read_env_block(d.t)
@@ -182,7 +189,7 @@ def step5():
         if not any(k == b"bootcmd" for k, _ in pairs):
             pairs.append((b"bootcmd", DEFAULT_BOOTCMD.encode()))
         patched = build_env(pairs, endian)
-        bak = WORK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
+        bak = BACK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
         bak.write_bytes(blob)
         print(f"原 env 已备份: {bak}")
         write_env_block(d.t, d.ip, d.port, patched)
@@ -212,16 +219,20 @@ def wait_ports(ip="192.168.1.1", ports=(22, 80, 7681), timeout=180):
 
 def step6():
     print("\n== 6 重启进 initramfs ==")
-    if not gate(S.env):
-        return
-    if not confirm("重启设备，等待 initramfs（约 30-90 秒）"):
-        return
     d = Dev(need_http=False)
     try:
+        _, pairs, _ = read_env_block(d.t)
+        cmd = next((v.decode("latin1") for k, v in pairs if k == b"bootcmd"), "<none>")
+        print("当前 bootcmd:", cmd)
+        if "0x3f00000" not in cmd.lower():
+            print("!! 当前 bootcmd 不含 kernel2 回退段；重启后可能进不了 initramfs")
+        if not confirm("重启设备，等待 initramfs（约 30-90 秒）"):
+            return
         d.t.s.sendall(b"reboot\n")
         time.sleep(2)
-    except Exception:
-        pass
+    except Exception as e:
+        print("!! 重启前读取 env 失败:", e)
+        return
     finally:
         try:
             d.close()
@@ -238,6 +249,11 @@ def step6():
     else:
         print("!! 超时，检查 TTL/串口输出")
     print("\n在浏览器里登录 initramfs，上传 sysupgrade 固件并刷机。")
+    if S.risk:
+        print("\n!! 你没有全片备份。刷机前先在主机执行：")
+        print("   ssh root@192.168.1.1 'dd if=/dev/mtd0 bs=64k' > back/mtd0.orig.bin")
+        print("   ls -l back/mtd0.orig.bin    # 应为 268435456")
+        print("   确认备份完成后再在浏览器上传 sysupgrade。")
     print("本菜单到此结束，后续不用再回来。")
 
 
@@ -253,7 +269,8 @@ def mark(v):
 
 def menu():
     print("F7005MV3 免拆刷机菜单")
-    print("目标 192.168.1.1  telnet root/Zte521")
+    print(f"目标 192.168.1.1  telnet root/Zte521")
+    print(f"本机 IP: {host_ip()}（自动检测，设备上传时会回连这个地址）")
     while True:
         print("\n" + "-" * 46)
         print(f" [1] 自检/巡检      [{mark(S.probed)}]")
@@ -273,6 +290,8 @@ def menu():
         if c in ACTIONS:
             try:
                 ACTIONS[c]()
+            except KeyboardInterrupt:
+                print("\n已取消。")
             except Exception as e:
                 print(f"!! 出错: {e}")
 

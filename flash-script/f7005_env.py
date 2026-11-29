@@ -13,9 +13,9 @@ F7005MV3 U-Boot 环境变量小工具
   python3 f7005_env.py set-bootcmd                 # 只预览，不写
   python3 f7005_env.py set-bootcmd --write --i-have-ttl
   python3 f7005_env.py set-bootcmd --value '...' --write --i-have-ttl
-  python3 f7005_env.py restore work/env.orig.bin --write --i-have-ttl
+  python3 f7005_env.py restore back/env.orig.bin --write --i-have-ttl
 
-写操作会先备份原块到 work/env.orig.<时间>.bin，写完回读校验 md5 和 bootcmd。
+写操作会先备份原块到 back/env.orig.<时间>.bin，写完回读校验 md5 和 bootcmd。
 """
 
 import argparse
@@ -27,7 +27,7 @@ import zlib
 from pathlib import Path
 
 from f7005_mtdrw import (
-    STAGE, WORK, Telnet, ensure_mtdrw, md5, need_ttl, start_http, upload,
+    STAGE, BACK, Telnet, ensure_mtdrw, md5, need_ttl, start_http, upload,
 )
 
 ENV_OFF = 0x280000
@@ -155,7 +155,7 @@ def cmd_backup(args):
     d = Dev(need_http=False)
     try:
         blob, _, _ = read_env_block(d.t)
-        out = Path(args.out) if args.out else WORK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
+        out = Path(args.out) if args.out else BACK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(blob)
         print(f"saved {out} ({len(blob)} B, md5={md5(out)})")
@@ -185,7 +185,7 @@ def cmd_set_bootcmd(args):
             print("预览模式，未写入。加 --write --i-have-ttl 才写。")
             return
         need_ttl(args, f"即将写 U-Boot 环境块 {ENV_OFF:#x}（单副本，写坏需 TTL）")
-        bak = WORK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
+        bak = BACK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
         bak.parent.mkdir(parents=True, exist_ok=True)
         bak.write_bytes(blob)
         print(f"原块已备份: {bak} md5={md5(bak)}")
