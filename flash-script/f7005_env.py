@@ -123,19 +123,25 @@ def write_env_block(t, ip, port, blob):
 
 
 class Dev:
-    def __init__(self):
-        self.http, self.ip, self.port = start_http()
+    def __init__(self, need_http=True):
+        if need_http:
+            self.http, self.ip, self.port = start_http()
+        else:
+            self.http = None
+            self.ip = None
+            self.port = None
         self.t = Telnet()
         self.t.login()
         ensure_mtdrw(self.t, self.ip, self.port)
 
     def close(self):
         self.t.close()
-        self.http.terminate()
+        if self.http:
+            self.http.terminate()
 
 
 def cmd_show(args):
-    d = Dev()
+    d = Dev(need_http=False)
     try:
         blob, pairs, endian = read_env_block(d.t)
         print(f"CRC ok, endian={endian}, size={len(blob)}")
@@ -146,7 +152,7 @@ def cmd_show(args):
 
 
 def cmd_backup(args):
-    d = Dev()
+    d = Dev(need_http=False)
     try:
         blob, _, _ = read_env_block(d.t)
         out = Path(args.out) if args.out else WORK / f"env.orig.{time.strftime('%Y%m%d-%H%M%S')}.bin"
@@ -158,7 +164,7 @@ def cmd_backup(args):
 
 
 def cmd_set_bootcmd(args):
-    d = Dev()
+    d = Dev(need_http=args.write)
     try:
         blob, pairs, endian = read_env_block(d.t)
         new = (args.value or DEFAULT_BOOTCMD).encode()
@@ -198,7 +204,7 @@ def cmd_restore(args):
     if len(blob) != ENV_SIZE:
         sys.exit(f"文件大小 {len(blob)} != {ENV_SIZE}")
     split_env(blob)  # 先校验
-    d = Dev()
+    d = Dev(need_http=args.write)
     try:
         if not args.write:
             print("预览模式，未写入。加 --write --i-have-ttl 才写。")

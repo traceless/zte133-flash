@@ -77,7 +77,7 @@ class Telnet:
             i += 1
         return bytes(out)
 
-    def _read(self, end_marker, timeout=60, count=1):
+    def _read(self, end_marker, timeout=60, exact_line=False):
         end = time.time() + timeout
         text = ""
         while time.time() < end:
@@ -88,22 +88,25 @@ class Telnet:
                 text += self._neg(d).decode("utf-8", "replace")
             except socket.timeout:
                 pass
-            if text.count(end_marker) >= count:
+            if exact_line:
+                if re.search(rf"(?m)^{re.escape(end_marker)} \d+\s*$", text):
+                    break
+            elif end_marker in text:
                 break
         return text
 
     def login(self):
-        self._read("login:", 10)
+        self._read("ogin:", 5)
         self.s.sendall(b"root\n")
-        self._read("assword", 8)
+        self._read("assword", 5)
         self.s.sendall((PASS + "\n").encode())
-        self._read("#", 8)
+        self._read("#", 3)
 
     def run(self, cmd, timeout=60):
         self.n += 1
         a, b = f"__S{self.n}__", f"__E{self.n}__"
         self.s.sendall((f"echo {a}; {cmd}; echo {b} $?\n").encode())
-        out = self._read(b, timeout, count=2)
+        out = self._read(b, timeout, exact_line=True)
         i = out.rfind(a)
         return out[i + len(a):].rsplit(b, 1)[0].strip("\r\n") if i >= 0 else out
 
@@ -171,12 +174,14 @@ def need_ttl(args, what):
         sys.exit("已取消")
 
 
-def ensure_mtdrw(t, ip, port):
+def ensure_mtdrw(t, ip=None, port=None):
     dev = "/tmp/mtdrw"
     out = t.run(f"md5sum {dev} 2>/dev/null", 20)
     m = re.search(r"[0-9a-f]{32}", out)
     if m and m.group(0) == md5(MTDRW):
         return
+    if not ip:
+        sys.exit("mtdrw 不在 /tmp；当前步骤不启动 HTTP，无法自动上传，请先做上传步骤")
     upload(t, ip, port, MTDRW, dev)
     t.run(f"chmod +x {dev}", 20)
     out = t.run(f"md5sum {dev}", 20)
@@ -210,6 +215,8 @@ sha256sum {remote}
     print(out[-300:])
     if sha256(local) not in out:
         sys.exit("上传 sha256 不一致")
+    for i in range(n):
+        (STAGE / f"{name}.{i:05d}").unlink(missing_ok=True)
     print(f"[ok] 已上传 {local} -> {remote} ({size} B)")
 
 
@@ -227,9 +234,10 @@ def write_range(t, off, remote, length, erase_first):
     out = t.run(f"/tmp/mtdrw write /dev/mtd0 {off} {length} {remote}", 1200)
     if "error" in out.lower():
         sys.exit("write 失败: " + out)
-    got = t.run(f"/tmp/mtdrw read /dev/mtd0 {off} {length} /tmp/verify.bin; "
-                f"md5sum /tmp/verify.bin | cut -d' ' -f1; rm -f /tmp/verify.bin", 1200)
+    got = t.run(f"/tmp/mtdrw read /dev/mtd0 {off} {length} /upgtempfile/verify.bin; "
+                f"md5sum /upgtempfile/verify.bin | cut -d' ' -f1; rm -f /upgtempfile/verify.bin", 1200)
     print(f"[verify] {got.splitlines()[0] if got else '?'}")
+    return got
 
 
 def main():
@@ -319,8 +327,8 @@ def cmd_write(args, t, ip, port):
 
 @with_dev
 def cmd_read(args, t, ip, port):
-    print(t.run(f"/tmp/mtdrw read /dev/mtd0 {int(args.off, 0)} {int(args.len, 0)} /tmp/read.bin; "
-                f"md5sum /tmp/read.bin; rm -f /tmp/read.bin", 600))
+    print(t.run(f"/tmp/mtdrw read /dev/mtd0 {int(args.off, 0)} {int(args.len, 0)} /upgtempfile/read.bin; "
+                f"md5sum /upgtempfile/read.bin; rm -f /upgtempfile/read.bin", 600))
 
 
 @with_dev

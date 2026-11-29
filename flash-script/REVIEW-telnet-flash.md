@@ -1,137 +1,145 @@
-# F7005MV3 电信/移动版 — Telnet 刷机可行性评审
+# F7005MV3 免拆刷机评审（telnet + mtdrw + U-Boot env）
 
-- 评审对象：`ZTE ZXHN F7005MV3`（原厂固件，已开 telnet）
-- 目标固件：`ZWRT-Beta-1.3.0-immortalwrt-zte-zx279133-zte_f7005mv3`（249 MiB 大分区）
-- 实测设备：`192.168.1.1`，`root / Zte521`，Linux 5.4.196，BusyBox 1.17.2
-- 评审方式：只读登录实测 + 固件镜像离线解析，未写入任何 flash
-- 评审日期：2026-11-29
+结论：**免拆可行，但属于“有条件通过”**。
+正常路径全程只用到 telnet、mtdrw、U-Boot env；失败路径仍然需要 TTL，不存在零风险免拆。
 
-## 一、结论
+---
 
-**纯 telnet“一把梭”首刷：不通过。**
-telnet 可以完成登录、备份、写入 kernel/initramfs、甚至改写 U-Boot 环境变量，但**首刷必须改动 U-Boot 的 `bootcmd`**，而设备没有第二条带外恢复通道；一旦新内核/UBI/环境变量任一环节异常，设备只能靠 TTL 救回。这与原刷机文档的安全模型冲突。
+## 一、实机确认的事实
 
-**条件通过方案（推荐）：telnet 引导 initramfs + SSH 完成 sysupgrade。**
-即：用 telnet 把 initramfs 写入现有 `kernel2` 槽，改一次 `bootcmd` 指向 `kernel2`，重启进入内存系统；随后通过 initramfs 自带的 SSH 执行固件自带的 `sysupgrade`（这是固件 `platform.sh` 明确支持的路径）。首次重启若 initramfs 失败，`bootcmd` 末尾保留 `|| zxboot` 回退原厂。该方案仍需 TTL 作为兜底，且最终 `bootcmd` 必须在 sysupgrade 前写入。
-
-## 二、实测能力矩阵
-
-| 能力 | 实测结果 | 结论 |
-| --- | --- | --- |
-| telnet 登录 | `root/Zte521` 直接进 `/ #`，uid=0 | ✅ |
-| MTD 访问 | `/dev/mtd0..16` 存在，`/dev/mtd0` = whole flash 256 MiB | ✅ |
-| MTD 写权限 | 所有分区 `flags=0x400`（MTD_WRITEABLE） | ✅ 可写，风险自负 |
-| `mtdrw` | 上传 348168 B 到 `/tmp` 可执行，`info/read` 正常 | ✅ |
-| 原厂 UBI 工具 | `ubiformat/ubiattach/ubidetach/ubimkvol/ubiupdatevol/ubinfo/ubinize` 均在 | ✅ |
-| `ubiformat` 指定偏移 | **不支持** `-o` 偏移参数，只能格式化整个 MTD 节点 | ❌ 无法直接在新偏移建 UBI |
-| `/tmp` 容量 | **仅 15 MiB tmpfs**（已用 14.7 MiB） | ⚠️ 34 MiB 固件放不下 |
-| 大 tmpfs | `/upgtempfile` 100 MiB（noexec，可放数据） | ✅ |
-| 大文件 HTTP 传输 | ≥1 MiB 的 PUT/GET 会被设备侧重置（0.5–6 MiB 处断开） | ❌ 需分块 |
-| 128 KiB 分块传输 | 稳定，md5 一致（已实测 131072 B） | ✅ |
-| U-Boot 环境 | `mtd1` 偏移 `0x280000`，单副本 128 KiB，CRC32 校验 | ✅ 可读写 |
-| 当前 `bootcmd` | `zxboot`（原厂私有引导） | ⚠️ 必须改 |
-| U-Boot 本体 | 前 1.7 MiB 熵 6.77，加密/压缩，无法静态确认 `mtd`/FIT 命令 | ⚠️ 依赖文档作者实测结论 |
-| kernel2 坏块 | `bad_blocks=0`，`ecc_failures=0` | ✅ 可放 39 MiB initramfs |
-| initramfs 内容 | 自带 dropbear(22)、ttyd(7681)、network、sysupgrade、ubiformat、scp | ✅ 可远程接管 |
-| initramfs 网络 | `99-zte-onu-network` 默认 `192.168.1.1/24`，root 空密码 | ✅ |
-| sysupgrade 支持 | `platform.sh` 明确支持 F7005MV3：raw `kernel` + 共享 `ubi`，`nand_do_upgrade` | ✅ |
-| sysupgrade 行为 | 成功、失败路径都执行 `reboot -f` | ⚠️ 环境变量必须先写好 |
-
-## 三、必须知道的坑（与刷机文档的差异）
-
-### 1. MTD 编号完全错位，绝对不能照抄文档命令
-
-原厂运行时的 `/proc/mtd`：
-
-```
-mtd0  whole flash  256 MiB @0x0000000
-mtd1  u-boot         3 MiB @0x0000000
-mtd2  others         2 MiB @0x0300000
-mtd3  parameter tags 2 MiB @0x0500000   ← 不是 kernel！
-mtd4  wlan           2 MiB @0x0700000   ← 不是 ubi！
-mtd5  usercfg        8 MiB @0x0900000
-mtd6  middle         6 MiB @0x1100000
-mtd7  kernel1       40 MiB @0x1700000
-mtd8  kernel2       40 MiB @0x3f00000
-mtd9  osgi1         50 MiB @0x6700000
-mtd10 osgi2         50 MiB @0x9900000
-mtd11 plugin_data   53 MiB @0xcb00000
-mtd12 rootfs1     34.75 MiB（嵌在 kernel1 内）
-mtd13 rootfs2       40 MiB（与 kernel2 同偏移）
-```
-
-文档里的 `ubiformat /dev/mtd4`、`sysupgrade` 等命令均基于**新 DTB 的编号**（mtd3=kernel、mtd4=ubi）。在原厂系统里执行 `ubiformat /dev/mtd4` 只会擦掉 2 MiB 的 wlan，随后必然失败。
-因此本方案所有裸写一律走 **`/dev/mtd0` + 绝对偏移**：
-
-| 区域 | 绝对偏移 | 长度 |
-| --- | --- | --- |
-| U-Boot 环境 | 0x00280000 | 0x20000 |
-| initramfs → kernel2 | 0x03F00000 | 0x02800000（40 MiB 槽） |
-| 新 kernel（sysupgrade 写） | 0x00700000 | 0x01000000 |
-| 新 UBI（sysupgrade 写） | 0x01700000 | 0x0E900000 |
-
-### 2. `/tmp` 只有 15 MiB
-
-34 MiB sysupgrade、39 MiB initramfs 都不能放 `/tmp`。大文件一律放 `/upgtempfile`（100 MiB），`mtdrw` 放 `/tmp`（可执行）。
-
-### 3. 大文件传输会被重置
-
-实测 HTTP GET/PUT 在 0.5–6 MiB 处被设备 RST；不是空间问题（写入 100 MiB tmpfs 同样复现）。脚本统一使用 **128 KiB 分块 + 每块 md5/sha256 校验**。
-
-### 4. U-Boot 环境是单副本
-
-`mtd1@0x280000` 的 128 KiB 块只有一个副本，CRC32 覆盖 `block[4:131072]`。写坏后 U-Boot 不会自动回退到备份环境，只能 TTL 或用 Linux 再写一次（前提是系统还能起来）。脚本在写入前后都做 CRC 校验，并保留 `env.orig.bin` / `envA.bin` 以便回滚。
-
-### 5. sysupgrade 无论成败都会重启
-
-`nand_do_upgrade_success()` 与 `nand_do_upgrade_failed()` 都调用 `reboot -f`。因此最终 `bootcmd` 必须在执行 `sysupgrade` **之前**写好；一旦 sysupgrade 开始擦 `mtd4`（0x1700000），原厂 kernel1/kernel2 就没了，此后只能 TTL 兜底。
-
-## 四、脚本能力边界（`f7005_mtdrw.py`）
-
-脚本只封装 telnet 能可靠完成的部分，不假装能一键刷完：
-
-| 子命令 | 作用 |
+| 项目 | 实测值 |
 | --- | --- |
-| `probe` | 只读打印 `/proc/mtd`、各分区 offset/size、`/tmp` 与 `/upgtempfile` 空间 |
-| `upload <本地> <远端>` | 128 KiB 分块上传（设备大文件单连接会被 reset） |
-| `erase <off> <len>` | `mtdrw erase /dev/mtd0`，8 MiB 分段 |
-| `write <off> <远端> --len N [--erase]` | `mtdrw write /dev/mtd0`，写后回读 md5 |
-| `read <off> <len>` | 读回并打印 md5 |
-| `write-initramfs <本地>` | 上传并写入 kernel2 槽 `0x3F00000`（40 MiB），回读校验 |
-| `write-kernel <本地>` | 上传并写入 kernel 槽 `0x700000`（16 MiB），回读校验 |
+| 设备 | 192.168.1.1，telnet root/Zte521，无 SSH（22 未开） |
+| 整片 | mtd0 = 256 MiB，erasesize 128 KiB，writesize 2 KiB |
+| 原厂布局 | mtd1 u-boot 3M、mtd2 others 2M、mtd3 parameter tags 2M、mtd4 wlan 2M、mtd5 usercfg 8M、mtd6 middle 6M、mtd7 kernel1 40M、mtd8 kernel2 40M、mtd9/10 osgi 50M、mtd11 plugin_data 53M、mtd12 rootfs1 34.75M、mtd13 rootfs2 40M |
+| 可写性 | mtd0 / mtd1 `flags=0x400`（MTD_WRITEABLE），`mtdrw` 可擦写 |
+| initramfs | 40,924,236 B = **39.03 MiB**，sha256 `2ecbf556…d518175` |
+| sysupgrade | 35,850,541 B，sha256 `6c9efb04…82cb8882` |
+| 内存盘 | `/tmp` 15 MiB，`/upgtempfile` 100 MiB |
+| 大文件传输 | 单连接会在 0.5–6 MiB 处被 reset，必须 128 KiB 分块 |
+| U-Boot | 无 `||`；有 `;`、`mtd read`、`zxboot`；`fdt_high=84000000` |
+| 环境块 | mtd1@0x280000，128 KiB；`[0:4]` CRC32 **小端**，覆盖后 0x1FFFC 字节；`key=value\0`，双 NUL 结束，其余补 0x00 |
+| env 擦写 | 已实测：读原块 → erase → 写回 → 回读，md5 均为 `f44da399…bb55e6`；CRC 头 `07 5f a5 1e`、`bootcmd=zxboot` 不变 |
+| 当前 env | `bootcmd=zxboot`、`bootdelay=1`、`mtdids=nand0=spi-nand0` |
+| 无工具 | 没有 `fw_setenv`、`base64`、`od`、`nc`、`curl`；有 `hexdump`、`dd`、`tr`、`sed` |
 
-脚本**不做**：改 `bootcmd`/`mtdparts`、建 UBI、执行 `sysupgrade`、自动备份。
-原因：前两项必须依赖 U-Boot 控制台或 initramfs 内 sysupgrade，纯 telnet 无法安全完成；自动备份 256 MiB 需要额外 20 分钟级分块回传，放在刷机脚本里容易误操作。
+---
 
-完整首刷仍按原文档：TTL 进 U-Boot 改环境 → TFTP 引导 initramfs → `ubiformat` + `sysupgrade`。
-telnet 只用于：刷前巡检、把 initramfs/kernel 预先写入空闲槽、以及刷后应急读写。
+## 二、方案
 
-## 五、风险与回滚
+### 1. initramfs 放 kernel2，不放 0x700000
 
-| 风险 | 概率 | 影响 | 兜底 |
-| --- | --- | --- | --- |
-| env 写坏 | 低（CRC 校验） | 不启动 | TTL + 写回 `env.orig.bin` |
-| initramfs 不启动 | 中 | 回退原厂 | `bootcmd` 末尾 `|| zxboot`；kernel1 未动 |
-| initramfs 无 SSH | 低（镜像含 dropbear/ttyd） | 无法继续 | TTL 串口；或 ttyd 7681 |
-| sysupgrade 失败 | 中 | 设备无系统 | TTL + 按备份恢复原厂分区 |
-| 写 NAND 掉电 | 低 | 分区损坏 | TTL + 恢复备份 |
-| 无 TTL 且失败 | — | **变砖** | 无 |
+`0x700000` 是 16 MiB 的最终 kernel 槽，装不下 39.03 MiB。
+initramfs 写入 **kernel2 槽 `0x3F00000`，长度 `0x2800000`（40 MiB）**，kernel1/rootfs1 保持原厂，作为回退。
 
-**回滚前提**：刷前必须手工完成 256 MiB 全片备份（或用 TTL + 原厂编程器备份）；否则不要写任何分区。
+### 2. 只改 bootcmd，不改 mtdparts
 
-## 六、评审待确认项
+用裸偏移 `spi-nand0`，单条 bootcmd 顺序尝试：
 
-1. 是否具备 3.3V USB-TTL 与拆机条件（兜底必需）。
-2. 是否接受两次 U-Boot 环境写入（这是纯软件路径不可回避的）。
-3. `mtd read`/`bootm`/FIT 支持来自原文档作者实测，U-Boot 加密无法离线复核；需在设备上首次重启验证。
-4. 运营商侧是否允许更换设备/PON 认证参数（SN/LOID）在 `parameter tags` 中保留，但业务侧可能限制。
-5. 刷机窗口需保证供电稳定，建议 UPS/满电笔记本，禁止断电。
+```text
+mtd read spi-nand0 0x88000000 0x700000 0x1000000; bootm 0x88000000#config-1; mtd read spi-nand0 0x88000000 0x3f00000 0x2800000; bootm 0x88000000#config-1; zxboot
+```
 
-## 七、附：关键实测数据
+语义：
 
-- initramfs：40,924,236 B，sha256 `2ecbf556cf3c16ed21fbe061b43db789b2d15eccd217f1c98247f4779d518175`
-- sysupgrade：35,850,541 B，sha256 `6c9efb04e9a7c99de9737769f58ab1e60201539a329c07b767a6bd2782cb8882`
-- sysupgrade 内核成员：7,282,320 B；root squashfs：28,555,264 B
-- UBI 几何：PEB 131072 B，min I/O 2048 B，LEB 126976 B（与 `ubinfo` 一致）
-- 环境变量关键值：`bootdelay=1`、`fdt_high=84000000`、`ipaddr=192.168.1.1`、`serverip=192.168.1.100`
-- U-Boot 版本串：`U-Boot V2.0.0P1N19 20240507152136 0x1700000 ...`
+1. 先试 `0x700000` 的 16 MiB；现在那里是 wlan/usercfg/middle，`bootm` 失败返回；
+2. 回退读 `0x3F00000` 的 40 MiB，引导 initramfs；成功即接管，后面不执行；
+3. 都失败则 `zxboot` 回原厂（仅 kernel1/rootfs1 未擦时有效）。
+
+`bootm` 成功不会返回，所以 `;` 就是“失败才继续”，不需要 `||`。
+sysupgrade 把正式 kernel 写到 `0x700000` 后自动重启，同一条 bootcmd 第一段即可启动新系统，**不需要第二次改 env**。
+
+### 3. 为什么可行
+
+- 0x88000000 + 40 MiB = 0x8A800000，低于 U-Boot 重定位 0x9EE5CB30，内存安全；
+- kernel2 槽 40 MiB，镜像 39.03 MiB，余量约 0.97 MiB；当前 `bad_blocks=0`；
+- 写 kernel2 只覆盖 rootfs2，不动 kernel1/rootfs1；
+- 第 5 步只写 env 的 bootcmd，mtdparts/mtdids 保持原样，减少变量。
+
+---
+
+## 三、执行流程（菜单 1–6）
+
+| 步 | 动作 | 门槛 |
+| --- | --- | --- |
+| 1 | 自检/巡检：本地镜像 sha256、telnet、`/proc/mtd`、空间 | 无 |
+| 2 | 备份 env 到 `work/env.orig.*.bin`，记录 u-boot 指纹 | 需第 1 步 |
+| 3 | 128 KiB 分块上传 initramfs 到 `/upgtempfile/initramfs.bin` | 需确认已有全片备份 |
+| 4 | 擦 `0x3F00000` 起 40 MiB，写入并回读 md5 | 需 1/2/3 |
+| 5 | 写 bootcmd，回读校验 | 需第 4 步 |
+| 6 | `reboot`，等待 80/22/7681 开放 | 需第 5 步 |
+
+第 6 步重启后菜单结束。用浏览器打开 `http://192.168.1.1`（或 `:7681`），在 initramfs 网页里上传 sysupgrade 固件并刷机，之后不再需要脚本。
+
+---
+
+## 四、风险
+
+1. **`bootm` 必须对坏镜像返回失败**。若直接复位，`;` 回退不会执行，第一次重启就能验证。
+2. **`ubiformat /dev/mtd4` 是单向点**：它会擦掉 kernel1/2、rootfs1/2、osgi，之后 `zxboot` 失效，失败只能 TTL + 全片备份。
+3. **env 单副本**：CRC 写错就不启动；工具写前备份、写后回读 md5 + bootcmd 双重校验。
+4. **全片备份未自动化**：256 MiB 回传没有可靠通道（无 SSH/base64/PUT），菜单只备份 env 并记录指纹；刷前必须另行完成全片备份。
+5. **`mtd read spi-nand0` 语法**：env 中 `mtdids=nand0=spi-nand0`，但未实际上机执行过 bootcmd。
+6. **initramfs 登录方式**：空密码 SSH 未验证；不行就走 ttyd 7681。
+7. **sysupgrade 自定义布局**：需在 initramfs 内确认 `/proc/mtd` 后才执行；`platform.sh` 的 `CI_KERNPART=kernel`、UBI 卷名未离线验证。
+8. **传输 reset**：分块是实测结论，不是保险；每块 sha256 校验，失败即停。
+
+---
+
+## 五、回滚
+
+| 时点 | 回滚方式 |
+| --- | --- |
+| 第 5 步之前 | env 未动，直接不重启即可 |
+| 第 5 步之后、第 8 步之前 | `f7005_env.py restore work/env.orig.*.bin --write --i-have-ttl`，或 `set-bootcmd --value zxboot`；kernel1/rootfs1 未动，`zxboot` 可回原厂 |
+| `ubiformat` 之后 | 只能 TTL + 刷回全片备份 |
+
+---
+
+## 六、工具
+
+### 交互菜单
+
+```bash
+cd flash-script
+python3 f7005_menu.py
+```
+
+按 1–6 顺序执行；未完成前置步骤会被拦住；写 NAND/env 前必须输入 `YES`。第 6 步重启后，在浏览器里上传 sysupgrade 完成刷机。
+
+### env 小工具
+
+```bash
+python3 f7005_env.py show
+python3 f7005_env.py backup
+python3 f7005_env.py set-bootcmd                              # 只预览
+python3 f7005_env.py set-bootcmd --write --i-have-ttl
+python3 f7005_env.py restore work/env.orig.20260101-120000.bin --write --i-have-ttl
+```
+
+env 块格式（已实机验证）：
+
+```text
+[0:4]   CRC32，小端，覆盖 [4:0x20000]
+[4:]    key=value\0 ... \0\0，剩余补 0x00
+```
+
+### 低层 mtdrw 命令
+
+```bash
+python3 f7005_mtdrw.py probe
+python3 f7005_mtdrw.py upload ./initramfs.itb /upgtempfile/initramfs.bin
+python3 f7005_mtdrw.py write-initramfs ./initramfs.itb --i-have-ttl
+python3 f7005_mtdrw.py read 0x3F00000 0x2800000
+```
+
+---
+
+## 七、上机前必须确认
+
+- [ ] 全片 256 MiB 备份已完成且可读；
+- [ ] 第 1 步 mtd0/mtd8 尺寸校验通过，bad blocks 为 0；
+- [ ] 第一次重启时 `bootm` 对坏镜像返回失败（回退生效）；
+- [ ] initramfs 能通过 SSH 空密码或 7681 登录；
+- [ ] initramfs 内 `/proc/mtd` 为 `kernel=01000000`、`ubi=0e900000`；
+- [ ] `sysupgrade -n` 在本布局上真机走通（最好先在测试机演练）。
