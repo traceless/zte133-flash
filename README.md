@@ -12,11 +12,59 @@ flash-script/       刷机脚本、评审文档
   f7005_menu.py     交互式菜单（推荐入口）
   f7005_env.py      U-Boot env 读写工具
   f7005_mtdrw.py    telnet + mtdrw 底层工具
+  zteonu_telnet.py  开启/固化 telnet（设备未开启 telnet 时用）
   REVIEW-telnet-flash.md  方案评审、实测证据、风险
 mtdrw/              板上使用的 mtdrw 二进制及说明
 ```
 
-固件约 75 MB，推送到远程仓库前请确认仓库大小限制或使用 Git LFS。
+固件约 74 MiB，推送到远程仓库前请确认仓库大小限制或使用 Git LFS。
+
+### 固件版本
+
+| 用途 | 文件 | 大小 | sha256 |
+| --- | --- | --- | --- |
+| initramfs（临时内存系统） | `ZWRT-Beta-1.3.0-...-initramfs.itb` | 40,924,236 B（39.03 MiB） | `2ecbf556…d518175` |
+| sysupgrade（最终系统） | `ZWRT-Beta-1.4.0-...-squashfs-sysupgrade.bin` | 36,229,421 B（34.55 MiB） | `a5d39d3f…b8a9342` |
+
+当前仓库使用 **1.3.0 initramfs + 1.4.0 sysupgrade**：initramfs 只负责进入内存系统，最终写入的是 1.4.0 固件。
+
+## 开启 telnet（设备未开启时）
+
+如果设备还没有 telnet，可以先用 `flash-script/zteonu_telnet.py` 通过 ONU 的 Web/工厂模式接口开启。它支持只开临时 telnet，也可以固化（`--solidify restart`，不重启设备）。
+
+依赖 AES：
+
+```bash
+cd flash-script
+python3 -m pip install pycryptodome
+```
+
+常用命令（账号密码和设备 MAC 换成你自己的）：
+
+```bash
+# 只开临时 telnet
+python3 zteonu_telnet.py --ip 192.168.1.1 \
+    --user <Web管理员账号> --pass '<Web管理员密码>' \
+    --mac <ONU MAC> --adapt
+
+# 开启并固化 telnet（root/Zte521，不重启设备）
+python3 zteonu_telnet.py --ip 192.168.1.1 \
+    --user <Web管理员账号> --pass '<Web管理员密码>' \
+    --mac <ONU MAC> --adapt --solidify restart
+
+# 图形界面（可选）
+python3 zteonu_telnet.py serve --listen 127.0.0.1:8088
+```
+
+说明：
+
+- `--adapt` 使用移动版工厂模式默认账号；电信/联通等版本请传实际的 Web 管理员账号密码，或去掉 `--adapt`；
+- `--mac` 填光猫背面的 MAC，握手需要；
+- 成功后用 `telnet 192.168.1.1` 验证，默认 `root / Zte521`；
+- 不同固件版本可能失败，脚本只应在自己的设备上使用；
+- `--solidify reboot` 会重启光猫，业务会短暂中断。
+
+telnet 可用后，继续下面的“快速开始”。
 
 ## 刷机原理
 
@@ -39,7 +87,7 @@ mtdrw/              板上使用的 mtdrw 二进制及说明
 ### 2. 为什么要先引导 initramfs
 
 - 原厂系统没有 `sysupgrade`，也不能在线重建 UBI；
-- initramfs 是 39.03 MiB，**放不进 16 MiB 的 kernel 槽**；
+- 当前 initramfs（1.3.0）是 39.03 MiB，**放不进 16 MiB 的 kernel 槽**；
 - 设备 `kernel2` 槽有 40 MiB，正好可以临时存放 initramfs。
 
 因此流程是：telnet 把 initramfs 写进 `kernel2 @0x3F00000` → 改 U-Boot `bootcmd` 引导它 → 在内存系统里执行 `ubiformat` + `sysupgrade`。
@@ -69,7 +117,7 @@ env 位于 u-boot 分区 `mtd1` 的尾部、绝对偏移 `0x280000`，128 KiB，
 
 ## 前置条件
 
-- 设备已开启 telnet：`root / Zte521`（脚本内置，公开仓库前建议改为参数）；
+- 设备已开启 telnet（未开启时先看“开启 telnet”一节）：`root / Zte521`（脚本内置，公开仓库前建议改为参数）；
 - 主机与设备在同一网段（默认 `192.168.1.0/24`）；
 - Python 3.10+；
 - TTL 串口作为失败保险；
@@ -93,7 +141,7 @@ python3 f7005_menu.py
 | 3 | 上传 initramfs | 单次 `wget` 到 `/upgtempfile/initramfs.bin`，每 0.5 秒轮询文件大小显示进度 |
 | 4 | 写 kernel2 | 擦 `0x3F00000` 起 40 MiB，按 2 MiB 分块写入并显示进度，最后回读 md5 |
 | 5 | 写 bootcmd | 写前自动备份当前 env，写入后回读校验 CRC |
-| 6 | 重启 | 等待 `80/22/7681`，浏览器打开 `http://192.168.1.1` 上传 sysupgrade |
+| 6 | 重启 | 等待 `80/22/7681`，浏览器打开 `http://192.168.1.1` 上传 1.4.0 sysupgrade |
 
 第 6 步之后由用户在浏览器里完成 sysupgrade，脚本不再介入。
 
