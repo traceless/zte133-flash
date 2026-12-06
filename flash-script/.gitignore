@@ -1,3 +1,4 @@
 back/
 work/
 __pycache__/
+.env

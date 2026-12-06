@@ -1,0 +1,20 @@
+--- a/drivers/mtd/parsers/ofpart_core.c
++++ b/drivers/mtd/parsers/ofpart_core.c
+@@ -168,8 +168,15 @@
+ 			partname = of_get_property(pp, "name", &len);
+ 		parts[i].name = partname;
+ 
+-		if (of_property_read_bool(pp, "read-only"))
+-			parts[i].mask_flags |= MTD_WRITEABLE;
++		if (of_property_read_bool(pp, "read-only")) {
++			/*
++			 * F7005-DIAG: diagnostic kernel only.  The vendor 5-partition
++			 * DTB marks u-boot/others read-only; the kexec initramfs needs
++			 * to write env (mtd0) and bootweb (mtd1) before rebooting back
++			 * to the stock kernel.  Never ship this kernel.
++			 */
++			pr_warn("F7005-DIAG: ignoring read-only for %pOF\n", pp);
++		}
+ 
+ 		if (of_property_read_bool(pp, "lock"))
+ 			parts[i].mask_flags |= MTD_POWERUP_LOCK;

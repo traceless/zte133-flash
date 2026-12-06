@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设备恢复</title>
+<style>
+:root{--bg:#0b0d11;--glow:#17202e;--panel:#14181f;--panel-2:#0f1319;--border:#232a35;--fg:#e8edf4;--muted:#8f9aab;--accent:#7aa2ff;--accent-fg:#0a0e14;--danger:#f0715c;--warn-border:#7d5f2a;--warn-fg:#e8c877;--good:#4fd1a1;--bad:#ff8a80;--shadow:0 8px 24px rgba(0,0,0,.28);font:16px/1.65 system-ui,sans-serif;color:var(--fg);background:var(--bg);color-scheme:dark}
+:root[data-theme=light]{--bg:#f5f6f8;--glow:#e9effb;--panel:#fff;--panel-2:#f1f3f6;--border:#e3e7ed;--fg:#12181f;--muted:#5e6a79;--accent:#2563eb;--accent-fg:#fff;--danger:#c2543c;--warn-border:#c79a44;--warn-fg:#7a5312;--good:#137a4b;--bad:#b3261e;--shadow:0 8px 24px rgba(18,35,60,.06);color-scheme:light}
+body{max-width:860px;margin:40px auto;padding:0 22px;background:radial-gradient(1000px 520px at 15% -10%,var(--glow),transparent 70%) no-repeat fixed,var(--bg)}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}h1{font-size:1.45rem;margin:0;font-weight:650;letter-spacing:.01em}section{background:var(--panel);padding:22px;margin:18px 0;border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow)}section[hidden]{display:none}h2{font-size:1rem;margin:0 0 16px;display:flex;align-items:center;gap:10px}h2::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(122,162,255,.16)}button,input,select{font:inherit;max-width:100%;box-sizing:border-box}button{background:var(--accent);color:var(--accent-fg);border:0;border-radius:999px;padding:10px 20px;margin:10px 10px 0 0;font-weight:500;cursor:pointer;transition:transform .12s,filter .12s}button:hover:not(:disabled){filter:brightness(1.1);transform:translateY(-1px)}button:disabled{opacity:.4;cursor:default}#theme,#cancel,#reboot{background:transparent;color:var(--fg);border:1px solid var(--border)}#theme{padding:6px 14px;margin:0}.danger{background:var(--danger);color:var(--accent-fg)}.warning{border-color:var(--warn-border);color:var(--warn-fg)}label{display:block;margin-top:16px}input[type=text]{width:100%;padding:10px 12px;background:var(--panel-2);color:inherit;border:1px solid var(--border);border-radius:10px}input[type=text]:focus{outline:2px solid var(--accent);outline-offset:1px}#status{display:inline-block;margin:0 0 12px;padding:4px 13px;border-radius:999px;background:var(--panel-2);border:1px solid var(--border)}progress{width:100%;height:10px;border:0;border-radius:999px;overflow:hidden;background:var(--panel-2);appearance:none;-webkit-appearance:none}progress::-webkit-progress-bar{background:var(--panel-2)}progress::-webkit-progress-value{background:var(--accent);border-radius:999px}progress::-moz-progress-bar{background:var(--accent);border-radius:999px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.65 ui-monospace,monospace;max-height:260px;overflow:auto;background:var(--panel-2);border:1px solid var(--border);border-radius:12px;padding:14px;color:var(--fg)}small{color:var(--muted)}.hidden{display:none}.good{color:var(--good)}.bad{color:var(--bad)}#summary{overflow-wrap:anywhere}
+</style>
+<div class="top"><h1 id="title">设备轻量恢复</h1><button id="theme" type="button" title="切换亮色/暗色">亮色</button></div>
+<section id="notice" class="warning" role="alert" hidden></section>
+<section><h2>设备信息</h2><pre id="device">正在连接…</pre><small>恢复地址 192.168.9.1 · 电脑静态地址 192.168.9.2 · 链路速率自动协商（100M/1G/2.5G）</small></section>
+<section><h2>1. 上传并校验</h2><p id="uploadHint">选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。</p><p>单包上限：<span id="limit">120 MiB</span><span id="limitNote">（squashfs 根逐 PEB 流式生成 UBI，不再额外占用缓冲）</span>。</p>
+<input id="file" type="file" accept=".bin,.tar,.img,.ubi,.itb" aria-label="更新包"><br>
+<button id="upload" disabled>上传并校验</button><button id="cancel" disabled>清除未执行任务</button>
+<label for="up">上传进度</label><progress id="up" max="100" value="0"></progress><div id="uploadText"></div></section>
+<section><h2>2. 校验结果与确认</h2><pre id="summary">尚未上传</pre>
+<div id="confirmation" class="hidden"><p class="warning">U-Boot 更新中断电可能无法开机，需要前级串口救援。本工具不承诺自动回滚。请保持供电和网线连接。</p>
+<p>目标型号：<span id="boardName">设备型号</span></p>
+<button id="confirm" class="danger" disabled>确认写入</button></div></section>
+<section><h2>3. 进度与日志</h2><p id="status">等待设备</p><progress id="progress" max="100" value="0"></progress><pre id="logs" aria-live="polite"></pre>
+<small>浏览器断连不会自动重试刷写。重新打开本页只查询现有任务；写入后仍需重启验证。</small><br>
+<button id="reboot" disabled>重启</button></section>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);let state=null,token='',sending=false,polling=false,maxUpload=120*1024*1024;
+const models={'zte_f7005mv3':'F7005MV3'};
+const model=()=>state&&(state.model||models[state.board]||state.board)||'设备';
+const themeKey='bootweb-theme';
+function applyTheme(mode){const dark=mode==='dark'||(mode!=='light'&&!matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.dataset.theme=dark?'dark':'light';$('theme').textContent=dark?'亮色':'暗色';}
+let savedTheme=null;try{savedTheme=localStorage.getItem(themeKey);}catch(e){}
+applyTheme(savedTheme);
+$('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='light'?'dark':'light';try{localStorage.setItem(themeKey,next);}catch(e){}applyTheme(next);};
+const layoutNote=v=>v.layout==='f7005'?'（u-boot/others/parameter tags/kernel/ubi，ubi 233 MiB；rootfs.ubi 写入为整机重置语义）':v.layout==='sg350h'?'（others 尾部 bootweb；仅写 kernel1 initramfs FIT，不写 UBI）':'';
+const mb=n=>Math.round(n/1048576);
+const states={idle:'等待上传',receiving:'接收中',validating:'校验中',ready:'校验通过，等待明确确认',queued:'已确认，等待执行',writing:'正在擦写及读回校验',success:'写入及读回完成；尚待重启验证',failed:'任务失败，未报告成功',cancelled:'任务已取消'};
+function log(s){$('logs').textContent+=(new Date().toLocaleTimeString()+' '+s+'\n');$('logs').scrollTop=$('logs').scrollHeight;}
+async function post(path,body=''){const r=await fetch(path,{method:'POST',headers:{'X-Bootweb-Token':token,'Content-Type':'application/octet-stream'},body});const v=await r.json();if(!r.ok)throw Error(v.error||('HTTP '+r.status));return v;}
+function buttons(){const ready=state&&state.state==='ready';$('upload').disabled=sending||!state||state.state!=='idle';$('cancel').disabled=sending||!state||!['ready','failed','receiving'].includes(state.state);$('confirmation').classList.toggle('hidden',!ready);$('confirm').disabled=!ready||!state.can_confirm;$('reboot').disabled=sending||!state||!state.can_reboot;}
+function render(v){const changed=!state||state.state!==v.state;state=v;token=v.token;if(v.upload_capacity)maxUpload=v.upload_capacity;document.title=model()+' 恢复';$('title').textContent=model()+' 轻量恢复';$('boardName').textContent=model();$('notice').textContent=v.notice;$('notice').hidden=!v.notice;const sg=v.layout==='sg350h';$('uploadHint').textContent=sg?'选择 SG350H initramfs.itb 固件（直接写入 kernel1 起始位置，不封槽）。完整上传并通过全部检查之前，不擦除 Flash。':'选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。';$('limit').textContent=sg?'32 MiB':(v.max_squashfs_package?mb(v.max_squashfs_package)+' MiB':'120 MiB');$('limitNote').textContent=sg?'（kernel1 槽 31.5 MiB 可用）':'（squashfs / 预构建 UBI）';$('device').textContent='型号：'+model()+'\n板型标识：'+v.board+'\n基底：'+v.base+'\n分区布局：'+v.layout+layoutNote(v)+'\n运行方式：'+v.mode+'\n环境变量：'+(!v.env||!v.env.known?'不可用':(v.env.needs_repair?'CRC 异常（不会自动修复）':'CRC 正常')+(v.env.ethaddr?' · MAC '+v.env.ethaddr:''));$('status').textContent=(states[v.state]||v.state)+(v.error?'：'+v.error:'');$('status').className=v.state==='failed'?'bad':v.state==='success'?'good':'';$('progress').value=v.total?Math.round(100*v.done/v.total):0;
+if(v.result){$('summary').textContent='类型：'+v.result.kind+'\n包 SHA256：'+v.result.sha256+'\n'+v.result.writes.map(s=>s.name+'：'+s.length+' 字节 / 容量 '+s.capacity+' 字节\nSHA256 '+s.sha256).join('\n');}else $('summary').textContent='尚未取得通过校验的包';
+if(v.phase)$('status').textContent+=' · '+v.phase;if(changed)log($('status').textContent);buttons();}
+async function refresh(){if(polling)return;polling=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json());}catch(e){const writing=state&&state.state==='writing';$('status').textContent=writing?'擦写进行中，连接暂时不可用（请勿断电，页面会自动重连）':'连接中断：'+e.message+'。不会自动重试写入。';$('status').className=writing?'':'bad';$('upload').disabled=$('confirm').disabled=$('reboot').disabled=true;}finally{polling=false;}}
+/* 确认改为弹窗二次确认，不再要求输入机型 */
+function showFile(){const f=$('file').files[0];if(!f){$('uploadText').textContent='';$('uploadText').className='';return;}const bad=f.size<1536||f.size>maxUpload;$('uploadText').textContent=f.name+' · '+(f.size/1048576).toFixed(1)+' MiB'+(bad?'（超出上限 '+mb(maxUpload)+' MiB）':'');$('uploadText').className=bad?'bad':'good';buttons();}
+$('file').onchange=showFile;
+$('upload').onclick=()=>{const file=$('file').files[0];if(!file)return log('请先选择更新包');if(file.size<1536||file.size>maxUpload)return log('文件长度超出上限 '+mb(maxUpload)+' MiB');sending=true;buttons();const x=new XMLHttpRequest();x.open('POST','/api/upload');x.setRequestHeader('X-Bootweb-Token',token);x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable){$('up').value=100*e.loaded/e.total;$('uploadText').textContent=e.loaded+' / '+e.total+' 字节';}};x.onload=()=>{sending=false;try{const v=JSON.parse(x.responseText);if(x.status>=400)throw Error(v.error||'校验失败');render(v);log('完整上传与校验结束');}catch(e){log(e.message);refresh();}buttons();};x.onerror=()=>{sending=false;log('上传连接中断，不会执行或重试写入');refresh();};x.send(file);};
+$('confirm').onclick=async()=>{if(!state||state.state!=='ready')return;const id=state.id,digest=state.result.sha256;const ok=confirm('确认写入 '+state.result.kind+'？\nSHA256 '+digest+'\n更新中断电可能无法开机，需要串口救援。\n请勿断电。');if(!ok)return;$('confirm').disabled=true;try{render(await post('/api/confirm',id+'\n'+digest+'\n'));}catch(e){log(e.message);refresh();}};
+$('cancel').onclick=async()=>{try{render(await post('/api/cancel'));}catch(e){log(e.message);}};
+$('reboot').onclick=async()=>{if(!confirm('确认重启？重启后须检查系统与 U-Boot，才算完成升级验证。'))return;try{await post('/api/reboot');log('已请求重启');}catch(e){log(e.message);}};
+let timer=null;function schedule(){clearTimeout(timer);const busy=sending||(state&&state.state==='writing');timer=setTimeout(()=>{if(!document.hidden)refresh();schedule();},busy?4000:1500);}
+refresh();schedule();document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
+</script>
+</html>

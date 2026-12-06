@@ -1,0 +1,22 @@
+{
+  "zig": {
+    "version": "0.14.1",
+    "windows_archive": "zig-x86_64-windows-0.14.1.zip",
+    "archive_sha256": "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c",
+    "linux_archive": "zig-x86_64-linux-0.14.1.tar.xz",
+    "linux_archive_sha256": "24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c",
+    "linux_executable_sha256": "9df4f1d2eaa7c6ee7649d0e13853ad40deed5d94e643e9ff2a2bab52ffd9feee"
+  },
+  "lwip": {
+    "version": "2.2.0",
+    "source": "pbs05/uboot-an758x:lib/lwip/lwip",
+    "source_commit": "4b91e112c345b8a4ad4f954775f3f4955f2cafb2",
+    "source_tree": "2301a79d9cdd158bd8ae42bb2ded9483ff0655ee",
+    "git_archive_sha256": "f6b070c3c43e6ce816aa0746e19b46cd0354c80d0cbf2fff2a39deab882c736a",
+    "source_and_headers_sha256": "a0745184761ef4eedcc8d52d411fdadcbab772c1c5a7e507ccfb43a224b63284",
+    "license_sha256": "ef4aac92e05e87cd1cdc140870ed52206ba03d4a7fe46c1e11d7ffa6c87d252b",
+    "hash_algorithm": "SHA256 of sorted compact JSON mapping selected source + all include headers to file SHA256",
+    "hashed_file_count": 181,
+    "hardware_drivers": "none"
+  }
+}

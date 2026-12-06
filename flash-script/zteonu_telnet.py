@@ -13,14 +13,16 @@ Verified live behavior this port reproduces:
   * command format "CheckLoginAuth.gch?&version61&user=..&pass=.."
   * solidify: sendcmd DB set TelnetCfg ... + DB save + restart telnetd via `pc`
 
-Dependencies: pycryptodome only (AES). HTTP via urllib, telnet via raw socket,
-web UI via http.server - all stdlib.
+Dependencies: Python standard library only (AES-ECB is implemented locally in
+aes_ecb.py). HTTP via urllib, telnet via raw socket, web UI via http.server.
 
 Usage:
   zteonu.py --ip 192.168.1.1 --user CMCCAdmin --pass 'aDm8H%MdA' --adapt --mac 00:e0:4c:2e:7a:28
   zteonu.py ... --solidify restart          # + write permanent telnet (root/Zte521)
   zteonu.py ... --temp-user X --temp-pass Y  # gate-state escape: reuse a live temp session
-  zteonu.py serve --listen 127.0.0.1:8088   # web UI
+  zteonu.py                                # web UI, default 0.0.0.0:8088
+  zteonu.py serve [--listen host:port]     # web UI explicitly
+  zteonu.py telnet                         # try temp telnet with default params
   zteonu.py --self-test                     # cross-check vectors from the live Go runs
 """
 
@@ -60,30 +62,10 @@ def log(msg=""):
 
 
 # --------------------------------------------------------------------------
-# AES helpers - zero padding, byte-for-byte identical to the Go original
-# (Go crypto.go pads with 0x00 and trims trailing 0x00 on decrypt)
+# AES helpers - pure Python AES-ECB (see aes_ecb.py); zero padding, byte-for-byte
+# identical to the Go original (pads with 0x00, trims trailing 0x00 on decrypt)
 # --------------------------------------------------------------------------
-try:
-    from Crypto.Cipher import AES  # pip: pycryptodome (macOS default)
-except ImportError:
-    try:
-        from Cryptodome.Cipher import AES  # Debian python3-pycryptodome / pip pycryptodomex
-    except ImportError:
-        sys.stderr.write("缺少依赖 pycryptodome：请先执行  pip3 install --user pycryptodome\n"
-                         "（Debian/Linux 也可 apt install python3-pycryptodome）\n")
-        raise
-
-
-def ecb_encrypt(data, key):
-    if len(data) % 16:
-        data = data + b"\x00" * (16 - len(data) % 16)
-    return AES.new(key, AES.MODE_ECB).encrypt(data)
-
-
-def ecb_decrypt(data, key):
-    if len(data) % 16:
-        data = data + b"\x00" * (16 - len(data) % 16)
-    return AES.new(key, AES.MODE_ECB).decrypt(data).rstrip(b"\x00")
+from aes_ecb import AES, ecb_encrypt, ecb_decrypt  # noqa: E402
 
 
 # --------------------------------------------------------------------------
@@ -1068,7 +1050,7 @@ def web_serve(listen):
     srv = ThreadingHTTPServer((host, int(port or 8088)), _Handler)
     log("[web] listening on http://%s" % listen)
     if host in ("127.0.0.1", "localhost", "::1"):
-        log("[web] 仅本机可访问；需要外部访问时显式 --listen 0.0.0.0:8088（无鉴权，勿暴露公网）")
+        log("[web] 仅本机可访问；需要局域网访问时去掉该参数，默认监听 0.0.0.0:8088")
     else:
         log("[web] 警告：监听 %s 且无任何鉴权，同网段任何人都能开 telnet；仅在可信网络使用" % host)
     log("[web] 提示：任务进行中请勿刷新光猫管理页面；失败 12 轮全灭时先给光猫断电重启")
@@ -1118,6 +1100,14 @@ def self_test():
     cmd = b"CheckLoginAuth.gch?&version61&user=CMCCAdmin&pass=aDm8H%5m"
     enc = ecb_encrypt(cmd, key)
     check("AES-ECB round trip", ecb_decrypt(enc, key) == cmd)
+    # FIPS-197 AES-192 known-answer test, catching a broken pure-Python AES
+    kat_key = bytes.fromhex("000102030405060708090a0b0c0d0e0f"
+                            "1011121314151617")
+    kat_pt = bytes.fromhex("00112233445566778899aabbccddeeff")
+    kat_ct = bytes.fromhex("dda97ca4864cdfe06eaf70a0ec0d7191")
+    cipher = AES(kat_key)
+    check("AES-192 FIPS-197 encrypt", cipher.encrypt_block(kat_pt) == kat_ct)
+    check("AES-192 FIPS-197 decrypt", cipher.decrypt_block(kat_ct) == kat_pt)
     check("ciphertext is 16-byte aligned", len(enc) % 16 == 0)
     # hex-expand layer
     check("hex expand", binascii.hexlify(b"\x31\x41").decode() == "3141")
@@ -1176,10 +1166,15 @@ def main():
     ap.add_argument("--self-test", action="store_true", help="run protocol self-tests and exit")
     sub = ap.add_subparsers(dest="cmd")
     sp = sub.add_parser("serve", help="start the web UI")
-    sp.add_argument("--listen", default="127.0.0.1:8088",
-                    help="host:port (default 127.0.0.1:8088, local only; "
-                         "bind 0.0.0.0:8088 explicitly for LAN access - no auth)")
+    sp.add_argument("--listen", default="0.0.0.0:8088",
+                    help="host:port (default 0.0.0.0:8088, all interfaces; no auth - "
+                         "only use on a trusted LAN)")
+    sub.add_parser("telnet", help="try temporary telnet with default parameters")
     args = ap.parse_args()
+
+    if len(sys.argv) == 1:
+        web_serve("0.0.0.0:8088")
+        return
 
     if args.user is None:
         args.user = "CMCCAdmin" if args.adapt else "telecomadmin"
