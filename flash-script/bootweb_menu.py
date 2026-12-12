@@ -28,6 +28,7 @@ import hashlib
 import os
 import shlex
 import socket
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,8 +38,8 @@ from boards import Board, BOARDS, F7005MV3
 from bootweb_env import build_env, read_env_block, write_env_block
 from bootweb_mtdrw import (
     BACK, WORK, connect, ensure_mtdrw, find_mtd, have_cmd, md5, mtd_offset,
-    mtd_flags, mtd_rows, mtd_writable, read_md5, read_sha256, require_whole, sha256,
-    start_http, upload, whole_flash, write_partition, write_range,
+    mtd_flags, mtd_rows, mtd_writable, mtd_writesize, read_md5, read_sha256,
+    require_whole, sha256, start_http, upload, whole_flash, write_partition,
 )
 from bootweb_kexec import install_kexec
 
@@ -72,7 +73,7 @@ BOARD: Board = F7005MV3
 class Device:
     """一次会话：登录 + 本机 HTTP 服务 + 按需上传 mtdrw。"""
 
-    def __init__(self, board: Board, transport: str | None = None):
+    def __init__(self, board: Board, transport: str | None = None, *, needs_mtdrw=False):
         self.board = board
         host = (os.environ.get("BOOTWEB_HOST")
                 or (os.environ.get("F7005_HOST") if board.key == "f7005mv3" else None)
@@ -81,10 +82,13 @@ class Device:
         self.t = connect(kind, host, ssh_user=board.ssh_user, board=board)
         self.t.login(board)
         self.http, self.ip, self.port = start_http(host)
-        # SG350H 的 partitions 写入优先用项目自带 mtdrw（坏块/NAND 处理更可靠）；
-        # 其他机型设备自带 mtd_debug 时可不依赖外部二进制。
-        if board.write_mode == "partition" or not have_cmd(self.t, "mtd_debug"):
-            ensure_mtdrw(self.t, self.ip, self.port)
+        try:
+            # 原厂 mtd_debug 足以巡检；env 和 bootweb 的直接写入仍需要 mtdrw。
+            if needs_mtdrw or board.write_mode == "partition" or not have_cmd(self.t, "mtd_debug"):
+                ensure_mtdrw(self.t, self.ip, self.port)
+        except (Exception, SystemExit, KeyboardInterrupt):
+            self.close()
+            raise
 
     def close(self):
         try:
@@ -330,7 +334,7 @@ def step1():
 def step2():
     print(f"\n== 2 备份 env / 指纹（{BOARD.name}） ==")
     # 只读操作，OpenWrt 下即使 others 只读也应允许备份。
-    d = Device(BOARD)
+    d = Device(BOARD, needs_mtdrw=BOARD.env_mode == "linux")
     try:
         if BOARD.env_mode == "linux":
             blob, pairs, endian = read_env_block(d.t, BOARD)
@@ -420,8 +424,7 @@ def step3():
         print("bootweb 区已是当前镜像，跳过写入。")
         S.bootweb = True
         return
-    size = _check_image(p)
-    if size is None:
+    if _check_image(p) is None:
         return
     if not S.blank:
         print("!! bootweb 区不是全 0xFF，可能已有其他数据；确认后会覆盖。")
@@ -458,33 +461,33 @@ def step3():
             d.close()
         return
 
-    d = Device(BOARD)
+    d = Device(BOARD, needs_mtdrw=True)
     try:
         if BOARD.write_mode == "partition":
-            image = WORK / f"{BOARD.key}-bootweb.pad"
-            image.write_bytes(p.read_bytes().ljust(BOARD.bootweb_len, b"\xff"))
-            write_len = image.stat().st_size
+            part, off = S.part, BOARD.bootweb_rel
         else:
-            image = p
-            write_len = size
-        upload(d.t, d.ip, d.port, image, "/tmp/bootweb.img")
-        info = d.t.run(
-            "wc -c < /tmp/bootweb.img; "
-            "md5sum /tmp/bootweb.img | cut -d' ' -f1", 30)
-        print("设备端 /tmp/bootweb.img: "
-              + info.strip().replace("\n", " / "))
-        print(f"主机镜像: size={write_len} md5={md5(image)}")
-        if BOARD.write_mode == "partition":
-            out = write_partition(d.t, S.part["dev"], BOARD.bootweb_rel,
-                                  write_len, "/tmp/bootweb.img", BOARD.bootweb_len,
-                                  use_mtdrw=True)
-            expected = md5(image)
-        else:
-            dev = require_whole(d.t, for_write=True)["dev"]
-            out = write_range(d.t, BOARD.bootweb_off, "/tmp/bootweb.img",
-                              write_len, True, dev, "/tmp")
-            expected = md5(p)
-        if expected not in out:
+            part, off = require_whole(d.t, for_write=True), BOARD.bootweb_off
+        dev = part["dev"]
+        capacity = BOARD.bootweb_len
+        erase_size = part["erasesize"]
+        if off < 0 or off + capacity > part["size"] or off % erase_size or capacity % erase_size:
+            raise RuntimeError(f"bootweb 目标区超出 {dev} 或未按擦除块对齐")
+
+        page_size = mtd_writesize(d.t, dev)
+        data = p.read_bytes()
+        write_len = (len(data) + page_size - 1) // page_size * page_size
+        if off % page_size or write_len > capacity:
+            raise RuntimeError(f"bootweb 镜像按 {page_size} 字节对齐后无法写入目标区")
+        padded = data.ljust(write_len, b"\xff")
+        expected = hashlib.md5(padded.ljust(capacity, b"\xff")).hexdigest()
+        with tempfile.TemporaryDirectory(prefix="bootweb-") as folder:
+            image = Path(folder) / p.name
+            image.write_bytes(padded)
+            print(f"主机镜像: {len(data)} B，按 NAND 页对齐后 {write_len} B")
+            upload(d.t, d.ip, d.port, image, "/tmp/bootweb.img")
+        out = write_partition(d.t, dev, off, write_len, "/tmp/bootweb.img", capacity,
+                              use_mtdrw=True)
+        if not any(line.split()[:1] == [expected] for line in out.splitlines()):
             print(f"!! 回读 md5 不一致（期望 {expected}）")
             for line in out.strip().splitlines()[-5:]:
                 print("   " + line)
@@ -588,7 +591,7 @@ def step4():
 
     if not S.bootweb:
         print("!! 本会话未记录第 3 步完成；请确认 bootweb 已写入")
-    d = Device(BOARD)
+    d = Device(BOARD, needs_mtdrw=True)
     try:
         blob, pairs, endian = read_env_block(d.t, BOARD)
         old = next((v.decode("latin1") for k, v in pairs if k == b"bootcmd"), "<none>")
@@ -644,7 +647,7 @@ def step5():
         for c in uboot_env_commands(BOARD):
             print("  " + c)
         print()
-    d = Device(BOARD)
+    d = Device(BOARD, needs_mtdrw=BOARD.env_mode == "linux")
     try:
         if BOARD.env_mode == "linux":
             _, pairs, _ = read_env_block(d.t, BOARD)
