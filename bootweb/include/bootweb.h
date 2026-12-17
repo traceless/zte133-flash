@@ -137,6 +137,11 @@ struct bw_port {
 BW_API void bw_sha256(const void *, size_t, char out[65]);
 BW_API const char *bw_base_hash(void);
 BW_API int bw_test_build(void);
+#ifdef BW_TEST_BASE
+/* Host-test builds only: non-zero when the C core was built with
+ * --skip-unmarked-bad, so the suite can cover both builds. */
+BW_API int bw_skip_unmarked_bad(void);
+#endif
 BW_API uint32_t bw_crc32(const void *, size_t);
 BW_API int bw_validate(const void *package, size_t length, const char *base_hash,
                        uint32_t layout, struct bw_result *, char error[BW_ERROR_SIZE]);
