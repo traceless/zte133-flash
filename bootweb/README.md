@@ -60,6 +60,8 @@ python3 tools/mk_f7005_img.py
 
 `mk_f7005_img.py` 读取 `.build/bootweb-write.bin` 和 ELF 入口，打成 legacy uImage（load/entry `0x93000000`），输出 `out/bootweb-f7005-ubi.img`。时间戳默认固定为参考构建值，重复构建字节一致：129,632 B（`0x1fa60`）、整文件 CRC32 `0xFD93A50A`、sha256 `57318dbf…b8269f05`；需要不同时间戳时加 `--timestamp <epoch>`。设备侧 `base` 可用 `dd if=/dev/mtd0 bs=131072 count=1 2>/dev/null | sha256sum` 取得（或在 bootweb `/api/state` 的 `base` 字段查看）。
 
+**未标记坏块（可选）**：部分现场 U-Boot（如 2024-07-02 构建，指纹 `a4dc53d5…`）不会把擦除失败的块写进坏块表，`mtd_block_isbad()` 复查仍返回好块，导致擦除中止。加 `--skip-unmarked-bad` 构建后，擦除失败且复查仍报好块的块会在本次更新中退役跳过（写入/回读同样跳过，容量不足仍中止）。该选项默认关闭；实测过程、数据与同批 U-Boot 的网络注意事项见 [docs/FIELD-2026-12-17-F7005MV3-UNMARKED-BAD.md](docs/FIELD-2026-12-17-F7005MV3-UNMARKED-BAD.md)。
+
 ## 本机页面预览
 
 ```powershell

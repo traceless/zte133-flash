@@ -218,6 +218,10 @@ class EngineHarness:
         self.assertEqual(nand.errors, [])
         return rc, error.value.decode()
 
+    def skip_unmarked_bad(self):
+        fn = getattr(self.core.lib, "bw_skip_unmarked_bad", None)
+        return bool(fn()) if fn else False
+
 
 class EnvTests(EngineHarness, unittest.TestCase):
     def check(self, nand):
@@ -359,6 +363,15 @@ class EngineTests(EngineHarness, unittest.TestCase):
             else:
                 nand.mutate_protected = True
             rc, error = self.execute(system(), nand)
+            if defect == "erase" and self.skip_unmarked_bad():
+                # With --skip-unmarked-bad a failed erase that the driver still
+                # reports good retires the block; the update must still succeed
+                # without touching it.
+                self.assertEqual(rc, 0, error)
+                self.assertNotIn(("erase", 0x1720000), nand.events)
+                self.assertFalse(any(op == "write" and 0x1720000 <= off < 0x1740000
+                                     for op, off in nand.events))
+                continue
             self.assertNotEqual(rc, 0, (defect, error))
             if defect != "protected":
                 self.assertFalse(any(op == "write" and off < 0x1700000 for op, off in nand.events))
@@ -382,16 +395,23 @@ class EngineTests(EngineHarness, unittest.TestCase):
                 nand = SparseNand(seed)
                 setup(nand)
                 rc, error = self.execute(data, nand)
-                self.assertNotEqual(rc, 0, (name, error))
-                self.assertTrue(error, name)
-                # u-boot/env, others/bootweb and parameter tags stay identical.
-                if name != "protected-mutation":
-                    self.assertEqual(nand.read(0, 0x200000), seed)
-                self.assertEqual(nand.read(0x200000, 0x500000), b"\xff" * 0x500000)
-                self.assertFalse(any(off < 0x700000 for _, off in nand.events))
-                if name == "power-loss-page":
-                    self.assertIn(("write", 0x700000 + 2 * 0x800), nand.events)
-                    self.assertNotIn(("write", 0x700000 + 3 * 0x800), nand.events)
+                if name == "erase-fail" and self.skip_unmarked_bad():
+                    self.assertEqual(rc, 0, error)
+                    self.assertNotIn(("erase", 0x720000), nand.events)
+                    self.assertFalse(any(op == "write" and 0x720000 <= off < 0x740000
+                                         for op, off in nand.events))
+                    self.assertEqual(nand.read(0x700000, 4), bytes.fromhex("27051956"))
+                else:
+                    self.assertNotEqual(rc, 0, (name, error))
+                    self.assertTrue(error, name)
+                    # u-boot/env, others/bootweb and parameter tags stay identical.
+                    if name != "protected-mutation":
+                        self.assertEqual(nand.read(0, 0x200000), seed)
+                    self.assertEqual(nand.read(0x200000, 0x500000), b"\xff" * 0x500000)
+                    self.assertFalse(any(off < 0x700000 for _, off in nand.events))
+                    if name == "power-loss-page":
+                        self.assertIn(("write", 0x700000 + 2 * 0x800), nand.events)
+                        self.assertNotIn(("write", 0x700000 + 3 * 0x800), nand.events)
 
     def test_failed_update_still_audits_protected_regions(self):
         nand = SparseNand(nand_seed())
@@ -545,9 +565,47 @@ class F7005Tests(EngineHarness, unittest.TestCase):
                 else:
                     nand.fail_erase.add(failed_block)
                 rc, error = self.execute(data, nand, "f7005")
-                self.assertEqual(rc, 0 if late_bad else -1, error)
-                if not late_bad:
+                skip = self.skip_unmarked_bad()
+                self.assertEqual(rc, 0 if (late_bad or skip) else -1, error)
+                if rc and not late_bad:
                     self.assertIn("NAND erase failed", error)
+
+    def test_unmarked_erase_failure_is_skipped_when_built_with_flag(self):
+        # Field build outside the N19/N22 whitelist: mtd_block_isbad keeps
+        # reporting good after a failed erase. With --skip-unmarked-bad the
+        # block is retired for this update and write/readback move on.
+        if not self.skip_unmarked_bad():
+            self.skipTest("test core built without --skip-unmarked-bad")
+        p = sys_parts_f7005()
+        p["rootfs.ubi"] = squashfs(300000)
+        data = system(p, prefix=F7005_PREFIX)
+        nand = SparseNand(nand_seed_f7005(), layout="f7005")
+        failed_blocks = {0x1700000, 0x1720000, 0x700000}
+        nand.fail_erase.update(failed_blocks)
+        rc, error = self.execute(data, nand, "f7005")
+        self.assertEqual(rc, 0, error)
+        for off in failed_blocks:
+            self.assertNotIn(("erase", off), nand.events)
+            self.assertFalse(any(op == "write" and off <= at < off + 0x20000 for op, at in nand.events))
+        # UBI layout PEBs moved to the next good blocks after the two bad ones.
+        self.assertEqual(nand.read(0x1740000, 4), b"UBI#")
+        self.assertEqual(nand.read(0x1760000, 4), b"UBI#")
+        self.assertEqual(nand.read(0x1780000, 4), b"UBI#")
+        self.assertEqual(nand.read(0x1781000, 4), b"hsqs")
+        # The kernel image starts at 0x720000 because 0x700000 failed erase.
+        self.assertEqual(nand.read(0x720000, 4), bytes.fromhex("27051956"))
+
+    def test_unmarked_bad_blocks_still_fail_when_capacity_runs_out(self):
+        if not self.skip_unmarked_bad():
+            self.skipTest("test core built without --skip-unmarked-bad")
+        p = sys_parts_f7005()
+        p["rootfs.ubi"] = squashfs(300000)
+        data = system(p, prefix=F7005_PREFIX)
+        nand = SparseNand(nand_seed_f7005(), layout="f7005")
+        nand.fail_erase.update(range(0x1700000, 0x1700000 + 0x20000 * 1860, 0x20000))
+        rc, error = self.execute(data, nand, "f7005")
+        self.assertEqual(rc, -1)
+        self.assertIn("insufficient good NAND capacity", error)
 
     def test_stock_sysupgrade_without_dtb_uses_fit_dtb(self):
         # OpenWrt sysupgrade-tar.sh packs CONTROL/kernel/root only; for a FIT
