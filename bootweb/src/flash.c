@@ -1,5 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "internal.h"
+#ifdef BW_TEST_BASE
+/* Host-test builds only: lets the suite tell whether this test DLL was built
+ * with --skip-unmarked-bad. Production images keep the field-tested layout. */
+BW_API int bw_skip_unmarked_bad(void) {
+#ifdef BW_SKIP_UNMARKED_BAD
+    return 1;
+#else
+    return 0;
+#endif
+}
+#endif
 static void kick(const struct bw_port *p) {if(p->watchdog)p->watchdog(p->context);}
 static void progress(const struct bw_port *p,const char *s,uint32_t n,uint32_t total) {
     kick(p);if(p->progress)p->progress(p->context,s,n,total);
@@ -124,15 +135,28 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
             int b=live_bad(p,off,bad);
             if(b<0) {bw_fail(error,"bad-block query failed before erase");goto audit;}
             if(!b) {
-                if(!allowed(s,off,BW_ERASE_SIZE,li)||p->erase(p->context,off)) {
+                if(!allowed(s,off,BW_ERASE_SIZE,li)) {
+                    bw_fail(error,"protected/overflowing target rejected");goto audit;
+                }
+                if(p->erase(p->context,off)) {
                     /* A failed erase is NOT proof of a bad block. Skip it only
                      * if a fresh driver query now reports it as bad. */
                     b=live_bad(p,off,bad);
                     if(b<0) {bw_fail(error,"bad-block query failed after erase error");goto audit;}
-                    if(!b) {bw_fail(error,"NAND erase failed; block is not marked bad");goto audit;}
+                    if(!b) {
+#ifdef BW_SKIP_UNMARKED_BAD
+                        /* Some vendor U-Boots (field builds outside the tested
+                         * N19/N22 set) do not record a failed erase in the BBT.
+                         * Retire the block for this update so write/readback skip
+                         * it; UBI treats unreadable PEBs as bad and has reserve. */
+                        bad[off/BW_ERASE_SIZE]=1;
+#else
+                        bw_fail(error,"NAND erase failed; block is not marked bad");goto audit;
+#endif
+                    }
                 }
             }
-            if(b&&!enough_good_blocks(s,bad,0)) {
+            if(bad[off/BW_ERASE_SIZE]&&!enough_good_blocks(s,bad,0)) {
                 bw_fail(error,"new bad blocks leave insufficient good NAND capacity");goto audit;
             }
             progress(p,"erase",off-s->offset+BW_ERASE_SIZE,s->capacity);
@@ -142,7 +166,7 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
         for(off=s->offset;off<s->offset+s->capacity&&done<s->length;off+=BW_ERASE_SIZE) {
             int b=live_bad(p,off,bad);
             if(b<0) {bw_fail(error,"bad-block query failed before write");goto audit;}
-            if(b) {
+            if(b||bad[off/BW_ERASE_SIZE]) {
                 if(!enough_good_blocks(s,bad,done)) {
                     bw_fail(error,"new bad blocks leave insufficient good NAND capacity");goto audit;
                 }
