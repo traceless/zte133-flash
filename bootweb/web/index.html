@@ -9,7 +9,7 @@ body{max-width:860px;margin:40px auto;padding:0 22px;background:radial-gradient(
 </style>
 <div class="top"><h1 id="title">设备轻量恢复</h1><button id="theme" type="button" title="切换亮色/暗色">亮色</button></div>
 <section id="notice" class="warning" role="alert" hidden></section>
-<section><h2>设备信息</h2><pre id="device">正在连接…</pre><small>恢复地址 192.168.9.1 · 电脑静态地址 192.168.9.2 · 链路速率自动协商（100M/1G/2.5G）</small></section>
+<section><h2>设备信息</h2><pre id="device">正在连接…</pre><small>恢复地址 192.168.9.1 · 支持 DHCP 自动获取或静态地址 192.168.9.2 · 链路速率自动协商（100M/1G/2.5G）</small></section>
 <section><h2>1. 上传并校验</h2><p id="uploadHint">选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。</p><p>单包上限：<span id="limit">120 MiB</span><span id="limitNote">（squashfs 根逐 PEB 流式生成 UBI，不再额外占用缓冲）</span>。</p>
 <input id="file" type="file" accept=".bin,.tar,.img,.ubi,.itb" aria-label="更新包"><br>
 <button id="upload" disabled>上传并校验</button><button id="cancel" disabled>清除未执行任务</button>
