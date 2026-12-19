@@ -445,9 +445,21 @@ def mtd_flags(t, dev):
 
 
 def mtd_writable(t, dev):
-    info = t.run(f"/tmp/mtdrw info {dev}", 20)
-    m = re.search(r"flags=(0x[0-9a-fA-F]+)", info)
-    return bool(m and (int(m.group(1), 16) & 0x400))
+    flags = mtd_flags(t, dev)
+    return flags is not None and bool(flags & 0x400)
+
+
+def mtd_writesize(t, dev):
+    name = Path(dev).name
+    out = t.run(f"cat /sys/class/mtd/{name}/writesize 2>/dev/null", 20)
+    m = re.search(r"(?m)^\s*(\d+)\s*$", out)
+    if m and int(m.group(1)) > 0:
+        return int(m.group(1))
+    info = t.run(f"/tmp/mtdrw info {dev} 2>/dev/null", 20)
+    m = re.search(r"\bwritesize=(0x[0-9a-fA-F]+)\b", info)
+    if m and int(m.group(1), 16) > 0:
+        return int(m.group(1), 16)
+    raise RuntimeError(f"无法确认 {dev} 的 NAND 写入页大小")
 
 
 def mtd_erasesize(t, dev):
@@ -617,23 +629,23 @@ def have_cmd(t, name):
 
 def write_partition(t, dev, rel, length, remote, erase_len, workdir="/tmp",
                     use_mtdrw=False):
-    """按分区内偏移写 bootweb；擦除 erase_len，写入并回读 length 字节。"""
+    """擦除目标区，写入镜像并回读整个擦除范围。"""
     if use_mtdrw:
         erase = f"/tmp/mtdrw erase {dev} {rel:#x} {erase_len:#x}"
         write = f"/tmp/mtdrw write {dev} {rel:#x} {length} {remote}"
-        read = f"/tmp/mtdrw read {dev} {rel:#x} {length:#x} {workdir}/bw.chk"
+        read = f"/tmp/mtdrw read {dev} {rel:#x} {erase_len:#x} {workdir}/bw.chk"
     elif have_cmd(t, "mtd_debug"):
         erase = f"mtd_debug erase {dev} {rel:#x} {erase_len:#x}"
         write = f"mtd_debug write {dev} {rel:#x} {length} {remote}"
-        read = f"mtd_debug read {dev} {rel:#x} {length:#x} {workdir}/bw.chk"
+        read = f"mtd_debug read {dev} {rel:#x} {erase_len:#x} {workdir}/bw.chk"
     else:
         erase = f"/tmp/mtdrw erase {dev} {rel:#x} {erase_len:#x}"
         write = f"/tmp/mtdrw write {dev} {rel:#x} {length} {remote}"
-        read = f"/tmp/mtdrw read {dev} {rel:#x} {length:#x} {workdir}/bw.chk"
-    out = t.run(f"{erase}; {write}; {read}; "
-                f"md5sum {workdir}/bw.chk; rm -f {workdir}/bw.chk", 600)
-    low = out.lower()
-    if "error" in low or "failed" in low:
+        read = f"/tmp/mtdrw read {dev} {rel:#x} {erase_len:#x} {workdir}/bw.chk"
+    out = t.run(f"{erase} && {write} && {read} && "
+                f"md5sum {workdir}/bw.chk && echo BOOTWEB_WRITE_OK; "
+                f"rm -f {workdir}/bw.chk", 600)
+    if "BOOTWEB_WRITE_OK" not in out.splitlines():
         raise RuntimeError(out)
     return out
 
