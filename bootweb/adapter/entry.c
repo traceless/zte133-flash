@@ -53,12 +53,13 @@ int atoi(const char *s) {
  * The F7005 pin already reads as GPIO (11) in the vendor U-Boot, and the RMW
  * is a no-op there. The original value is always restored after sampling.
  * Iron law: never touch GPIO DIR/output registers (read-only input). */
-#ifdef BW_SG350H
-/* SG350H: Reset = gpio0 line0.  gpio-ranges maps line0 to pinctrl pin p0-14,
- * not p0-0.  p0-14 mux is 0x10e20000 bits[30:29], GPIO value 1; the vendor
- * U-Boot leaves it in function 0, so the data bit floats low until the mux
- * is switched.  With the mux set, released reads bit0 = 1 and pressed reads
- * 0 (active-low, measured on the board). */
+#if defined(BW_SG350H) || defined(BW_D840L)
+/* SG350H / D840L: Reset = gpio0 line0.  gpio-ranges maps line0 to pinctrl pin
+ * p0-14, not p0-0.  p0-14 mux is 0x10e20000 bits[30:29], GPIO value 1; the
+ * vendor U-Boot leaves it in function 0, so the data bit floats low until the
+ * mux is switched.  With the mux set, released reads bit0 = 1 and pressed
+ * reads 0 (active-low; measured on SG350H and D840L DTS declares
+ * GPIO_ACTIVE_LOW on the same line). */
 #define BW_RESET_PINMUX   0x10e20000u
 #define BW_RESET_MUX_MASK 0x60000000u  /* bits[30:29] = p0-14 */
 #define BW_RESET_MUX_GPIO 0x20000000u  /* GPIO function for p0-14 = 1 */
@@ -123,7 +124,7 @@ static int bw_reset_pressed(void *context) {
  *
  * GPIO registers are 16-bit (the driver uses readw/writew).  A normal-boot
  * exit restores the original data and DIR; serve keeps the lamps claimed. */
-#ifdef BW_SG350H
+#if defined(BW_SG350H) || defined(BW_D840L)
 #define BW_SG_LED_BANK   0x10d10100u
 #define BW_SG_LED_BITS   0x0038u       /* gpio4 line3/4/5 = LAN2/3/4 */
 #define BW_SG_LED_MUX    0x10e20010u
@@ -131,13 +132,14 @@ static int bw_reset_pressed(void *context) {
 #define BW_SG_LED_MUX_GPIO 0x00000e00u
 static uint16_t bw_sg_led_dir, bw_sg_led_data;
 static uint32_t bw_sg_led_mux;
+static int bw_led_ready;
+#ifdef BW_SG350H
 /* mdio1 external bus: PHY 7 register 0x1b, LED0 manual control. */
 #define BW_SG_MDIO_BASE 0x14f02000u
 #define BW_SG_MDIO_PHY  7
 #define BW_SG_MDIO_LED  0x1bu
 static uint16_t bw_sg_phy_orig, bw_sg_phy_base;
 static int bw_sg_phy_valid;
-static int bw_led_ready;
 static uint32_t bw_sg_mdio_rd(uint32_t off) {
     return *(volatile uint32_t *)(uintptr_t)(BW_SG_MDIO_BASE + off);
 }
@@ -186,11 +188,14 @@ static void bw_sg_phy_led_set(int on) {
     bw_sg_mdio_write(BW_SG_MDIO_PHY, BW_SG_MDIO_LED,
                      (uint16_t)(bw_sg_phy_base | (on ? 1u : 0u)));
 }
+#endif /* BW_SG350H */
 static void bw_led_apply(int on) {
     volatile uint16_t *set = (volatile uint16_t *)(BW_SG_LED_BANK + 0x18u);
     volatile uint16_t *clr = (volatile uint16_t *)(BW_SG_LED_BANK + 0x1cu);
     if (on) *clr = BW_SG_LED_BITS; else *set = BW_SG_LED_BITS;
+#ifdef BW_SG350H
     bw_sg_phy_led_set(on);
+#endif
 }
 static int bw_led_init_gpio(void) {
     volatile uint32_t *mux = (volatile uint32_t *)BW_SG_LED_MUX;
@@ -219,10 +224,12 @@ void bw_led_restore(void) {
     else *clr = BW_SG_LED_BITS;
     *dir = bw_sg_led_dir;
     *mux = bw_sg_led_mux;
+#ifdef BW_SG350H
     if (bw_sg_phy_valid) {
         bw_sg_mdio_write(BW_SG_MDIO_PHY, BW_SG_MDIO_LED, bw_sg_phy_orig);
         bw_sg_phy_valid = 0;
     }
+#endif
     bw_led_ready = 0;
 }
 #else
@@ -318,7 +325,7 @@ static int bw_reset_gate(void) {
      * perturbs the GPY211C, so that write is deferred until Reset is seen. */
     bw_led_init_gpio();
     io.context = 0;
-#ifdef BW_SG350H
+#if defined(BW_SG350H) || defined(BW_D840L)
     /* gpio0 line0 = p0-14; released 1, pressed 0, measured on the board. */
     io.gpio_verified = 1;
 #else
@@ -377,7 +384,7 @@ static int bw_reset_gate(void) {
  * its USB clock/handoff writes before returning to U-Boot; older kernels can
  * otherwise hit USB DMA coherency failures. The SG350H boot path differs. */
 static void bw_zxboot_usb_handoff(void) {
-#ifndef BW_SG350H
+#if !defined(BW_SG350H) && !defined(BW_D840L)
     volatile uint32_t *topcrm = (volatile uint32_t *)0x10e1003cu;
     *(volatile uint32_t *)0x10e00078u = 0x00200020u;
     *(volatile uint32_t *)0x10e0007cu = 0x00200020u;

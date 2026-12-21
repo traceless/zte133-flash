@@ -61,7 +61,7 @@ static void env_state(struct server *s,struct output *o) {
 }
 static void state(struct server *s,int fd,int code) {
     static const char *states[]={"idle","receiving","validating","ready","queued","writing","success","failed","cancelled"};
-    static const char *layouts[]={"f7005","sg350h"};
+    static const char *layouts[]={"f7005","sg350h","d840l"};
     struct output o;unsigned i;const struct bw_layout_info *li;bw_zero(&o,sizeof(o));
     /* Report the board selected at runtime from the layout table. */
     li=bw_layout_info(s->task.layout);

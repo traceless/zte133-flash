@@ -19,6 +19,20 @@ struct region {uint32_t offset,size;};
  * stock parameter tags below 0x700000. Nothing there is writable through a
  * package. New models can extend this table. */
 static unsigned protected_regions(const struct bw_layout_info *li,uint32_t kind,struct region r[4]) {
+    if(li->layout==BW_LAYOUT_D840L) {
+        r[0].offset=0;r[0].size=0x200000;              /* u-boot + env */
+        if(kind==BW_BOOTWEB&&li->bootweb_capacity) {
+            /* others (stock data before the slot) + wlan + parameter tags +
+             * the tail of others after the slot */
+            r[1].offset=0x1800000;r[1].size=li->bootweb_offset-r[1].offset;
+            r[2].offset=li->bootweb_offset+li->bootweb_capacity;
+            r[2].size=0x2000000-r[2].offset;
+            return 3;
+        }
+        /* others + wlan + parameter tags: everything between kernel and ubi */
+        r[1].offset=0x1800000;r[1].size=0x2000000-0x1800000;
+        return 2;
+    }
     if(li->layout==BW_LAYOUT_SG350H) {
         r[0].offset=0;r[0].size=0x200000;              /* boot + env */
         r[1].offset=0x4200000;

@@ -105,7 +105,7 @@ class ValidatorTests(unittest.TestCase):
                 self.reject(system(p), "FDT")
         # Layout 1 is SG350H and has its own package/DTB gates; every id
         # outside the compiled table fails closed.
-        for layout in (2, 3, 4, 5, 0xffffffff):
+        for layout in (3, 4, 5, 0xffffffff):
             rc, message = self.raw(system(), layout)
             self.assertNotEqual(rc, 0, layout)
             self.assertIn("unsupported partition layout id", message)
@@ -115,6 +115,22 @@ class ValidatorTests(unittest.TestCase):
             struct.pack_into(">I", data, off, word)
             p["dtb"] = bytes(data)
             self.reject(system(p), "FDT")
+
+    def test_d840l_layout_table_and_image_gate(self):
+        # Layout 2 is SK-D840L: its bootweb slot is at 0x18C0000 and its 64 MiB
+        # image name gate refuses images built for F7005/SG350H and vice versa.
+        self.assertEqual(self.core.validate(bootweb(name=b"bootweb-d840l"), layout="d840l",
+                                            base=self.core.bases["d840l"]).writes[0].offset, 0x18C0000)
+        for img in (bootweb(name=b"bootweb-f7005"), bootweb(name=b"bootweb-sg350h")):
+            with self.assertRaisesRegex(ValidationError, "another board"):
+                self.core.validate(img, layout="d840l", base=self.core.bases["d840l"])
+        for layout, img in (("f7005", b"bootweb-d840l"), ("sg350h", b"bootweb-d840l")):
+            with self.assertRaisesRegex(ValidationError, "another board"):
+                self.core.validate(bootweb(name=img), layout=layout, base=self.core.bases[layout])
+        # Wrong base for D840L fails closed like the other boards.
+        with self.assertRaisesRegex(ValidationError, "unknown/unadapted"):
+            self.core.validate(bootweb(name=b"bootweb-d840l"), layout="d840l", base="0" * 64)
+
 
     def test_bad_crc_and_truncated_kernel(self):
         for off, text in ((4, "header CRC"), (70, "data CRC")):

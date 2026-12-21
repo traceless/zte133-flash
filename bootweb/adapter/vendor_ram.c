@@ -68,6 +68,15 @@ void bw_led_restore(void);
 #define BW_UB_LINK_BASE   0x88000000ull
 #define BW_UPLOAD_BYTES   (32u * 1024u * 1024u)
 #define BW_WRITE_CAPS     (BW_REQUIRED | BW_CAP_KERNEL_WRITE | BW_CAP_SELF_UPDATE | BW_CAP_NATIVE_LAYOUT)
+#elif defined(BW_D840L)
+/* SK-D840L U-Boot 2021.01-svn297738 (2024-05-29) stage2 sits at file 0x20000
+ * linked at 0x88000000; the serial log reported reloc offset 0x17F41000
+ * (relocaddr 0x9FF41000), same family as SG350H. MTD is SPI-NAND "spi-nand0"
+ * with 128-byte OOB (inherits the else branch below). */
+#define BW_LAYOUT_ID      BW_LAYOUT_D840L
+#define BW_UB_LINK_BASE   0x88000000ull
+#define BW_UPLOAD_BYTES   (64u * 1024u * 1024u)
+#define BW_WRITE_CAPS     (BW_REQUIRED | BW_CAP_ROOT_WRITE | BW_CAP_KERNEL_WRITE | BW_CAP_SELF_UPDATE | BW_CAP_NATIVE_LAYOUT)
 #else
 /* The F7005 vendor U-Boot 2021.01 (2024-05-16) reports relocaddr=0x9F6A7000
  * with reloc off=0x1D6A7000, i.e. link base 0x82000000. */
@@ -166,6 +175,13 @@ _Static_assert(__builtin_offsetof(struct bw_ub_erase_info, next) == 0x50, "erase
 #define BW_ROOT_END      0u
 #define BW_BOOTWEB_START 0x47C0000u
 #define BW_BOOTWEB_END   0x4800000u
+#elif defined(BW_D840L)
+#define BW_WRITE_START   0x200000u
+#define BW_WRITE_END     0x1800000u
+#define BW_ROOT_START    0x2000000u
+#define BW_ROOT_END      0x10000000u
+#define BW_BOOTWEB_START 0x18C0000u
+#define BW_BOOTWEB_END   0x1900000u
 #else
 #define BW_WRITE_START   0x700000u
 #define BW_WRITE_END     0x1700000u
@@ -391,7 +407,7 @@ static int bw_ub_init(void) {
 static uintptr_t bw_find_text(uintptr_t start, uintptr_t end) {
     uintptr_t p;
     for (p = start; p + BW_MTD_NAME_LEN < end; p++) {
-        if (*(volatile unsigned char *)p != (unsigned char)'s') continue;
+        if (*(volatile unsigned char *)p != (unsigned char)BW_MTD_NAME[0]) continue;
         if (bw_same_text((const char *)p, BW_MTD_NAME)) return p;
     }
     return 0;

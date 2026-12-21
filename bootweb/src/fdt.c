@@ -263,6 +263,62 @@ int bw_fit_dtb(const uint8_t *data,size_t length,const uint8_t **out,size_t *out
     if(!hit)return bw_fail(error,"FIT carries no flat_dt image");
     return 0;
 }
+/* BW_LAYOUT_D840L: six fixed partitions in D840L DTS declaration order (DT
+ * order is the /dev/mtdN numbering), no /chosen bootargs and no mtd aliases.
+ * u-boot, parameter tags and wlan must be read-only; kernel and ubi are the
+ * write targets and must not be read-only; others is accepted either way so
+ * the stock read-only DTB and the bootweb-enabled writable DTB both validate. */
+static int d840l(struct tree *t,char *error) {
+    static const char *names[6]={"u-boot","parameter tags","kernel","others","wlan","ubi"};
+    static const uint32_t offs[6]={0,0x1d00000,0x200000,0x1800000,0x1900000,0x2000000};
+    static const uint32_t sizes[6]={0x200000,0x300000,0x1600000,0x100000,0x400000,0xe000000};
+    static const unsigned readonly[6]={1,1,0,0,1,0};
+    static const unsigned writable[6]={0,0,1,0,0,1};
+    const char *parts[6];
+    struct discovery d;struct query q;char ancestor[384];size_t len;unsigned i,mtd=0,real=0;
+    bw_zero(&d,sizeof(d));
+    if(walk(t,discover,&d)||d.parents!=1||walk(t,children,&d))
+        return bw_fail(error,"invalid/ambiguous FDT partition tree");
+    if(get(t,"","compatible",&q)||!q.found||!string_list(q.value,q.size,BW_FDT_D840L))
+        return bw_fail(error,"wrong FDT board");
+    if(get(t,"/chosen","bootargs",&q)||q.found)
+        return bw_fail(error,"FDT must not carry bootargs (U-Boot env owns them)");
+    if(get(t,d.parent,"#address-cells",&q)||!q.found||q.size!=4||bw_be32(q.value)!=1||
+       get(t,d.parent,"#size-cells",&q)||!q.found||q.size!=4||bw_be32(q.value)!=1)
+        return bw_fail(error,"unsupported FDT partition cells");
+    if(d.count<6||d.count>7)return bw_fail(error,"FDT must describe 6 partitions");
+    if(!enabled(t,d.parent,&q)||walk(t,no_mtd_alias,&mtd))
+        return bw_fail(error,"disabled FDT table / unexpected mtd alias");
+    bw_copy(ancestor,d.parent,slen(d.parent)+1);
+    for(;;) {
+        if(!enabled(t,ancestor,&q))return bw_fail(error,"disabled FDT flash ancestor");
+        len=slen(ancestor);if(!len)break;
+        while(len&&ancestor[len-1]!='/')len--;
+        ancestor[len?len-1:0]=0;
+    }
+    for(i=0;i<d.count;i++) {
+        if(get(t,d.children[i],"label",&q)||!q.found)
+            return bw_fail(error,"FDT partition label missing");
+        if(q.size==12&&bw_equal(q.value,"whole flash",12))continue;
+        if(real==6)return bw_fail(error,"FDT describes more than 6 partitions");
+        parts[real++]=d.children[i];
+    }
+    if(real!=6)return bw_fail(error,"FDT must describe 6 partitions");
+    for(i=0;i<6;i++) {
+        if(get(t,parts[i],"label",&q)||!q.found||q.size!=slen(names[i])+1||
+           !bw_equal(q.value,names[i],q.size))
+            return bw_fail(error,"FDT partition order/label changed");
+        if(get(t,parts[i],"reg",&q)||!q.found||q.size!=8||
+           bw_be32(q.value)!=offs[i]||bw_be32(q.value+4)!=sizes[i])
+            return bw_fail(error,"FDT layout mismatch (u-boot/tags/kernel/others/wlan/ubi)");
+        if(!enabled(t,parts[i],&q))return bw_fail(error,"disabled FDT partition");
+        if(readonly[i]&&(get(t,parts[i],"read-only",&q)||!q.found||q.size))
+            return bw_fail(error,"FDT omits protected read-only partition");
+        if(writable[i]&&get(t,parts[i],"read-only",&q)==0&&q.found)
+            return bw_fail(error,"FDT marks kernel/ubi read-only");
+    }
+    return 0;
+}
 /* SG350H stage 1 only writes kernel1; the FIT flat_dt compatible is the board
  * gate. The full 7-partition/mtd-concat validator belongs to direct-UBI mode. */
 static int sg350h(struct tree *t,char *error) {
@@ -280,12 +336,15 @@ int bw_fdt_layout(const uint8_t *data,size_t length,uint32_t layout,char *error)
     if(open_tree(&t,data,length))
         return bw_fail(error,"invalid/ambiguous FDT partition tree");
     if(layout==BW_LAYOUT_SG350H)return sg350h(&t,error);
+    if(layout==BW_LAYOUT_D840L)return d840l(&t,error);
     return f7005(&t,error);
 }
 int bw_fdt_detect(const uint8_t *data,size_t length,uint32_t *layout) {
     char error[BW_ERROR_SIZE];
+    static const uint32_t order[]={BW_LAYOUT_F7005,BW_LAYOUT_SG350H,BW_LAYOUT_D840L};
+    unsigned i;
     if(!layout)return -1;
-    if(bw_fdt_layout(data,length,BW_LAYOUT_F7005,error))return -1;
-    *layout=BW_LAYOUT_F7005;
-    return 0;
+    for(i=0;i<sizeof(order)/sizeof(order[0]);i++)
+        if(!bw_fdt_layout(data,length,order[i],error)) {*layout=order[i];return 0;}
+    return -1;
 }

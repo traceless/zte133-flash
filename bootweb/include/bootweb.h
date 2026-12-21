@@ -15,10 +15,12 @@
  * constants; nothing below assumes a board's offsets outside the table. */
 #define BW_BOARD_F7005 "zte_f7005mv3"
 #define BW_BOARD_SG350H "star_sg350h"
+#define BW_BOARD_D840L "skyworth_sk-d840l"
 /* Displayed on the recovery page and /api/state; bump for every test build. */
 #define BW_VERSION "2026.12.18-selfupdate"
 #define BW_FDT_F7005 "zte,f7005mv3"
 #define BW_FDT_SG350H "star,sg350h"
+#define BW_FDT_D840L "skyworth,sk-d840l"
 /* Test builds define BW_TEST_BASE so bw_test_build() refuses to load them as
  * production; the value itself is unused. */
 /* F7005 fingerprint window is the read-only first erase block (0x0..0x20000).
@@ -40,6 +42,15 @@
 #define BW_BASE_SG350H ""
 #endif
 #endif
+/* Skyworth SK-D840L (ZX279133) fingerprint window: first erase block at 0x0.
+ * Empty by default: an unmeasured build fails closed. */
+#ifndef BW_BASE_D840L
+#ifdef BW_TEST_BASE_D840L
+#define BW_BASE_D840L BW_TEST_BASE_D840L
+#else
+#define BW_BASE_D840L ""
+#endif
+#endif
 /* F7005 boards in the field use at least these two U-Boot builds. Keep one
  * bootweb image usable on both; a base outside the whitelist still starts the
  * service, but the page shows a warning and the user decides whether to flash. */
@@ -53,8 +64,9 @@
 
 /* Counts below are DT nodes, not just writable partitions: F7005 has 5 usable
  * partitions plus the optional "whole flash" aggregate node. SG350H has 7.
- * New models append an enum value and a matching table entry. */
-enum bw_layout { BW_LAYOUT_F7005 = 0, BW_LAYOUT_SG350H = 1, BW_LAYOUT_COUNT = 2 };
+ * D840L has 6 (u-boot/parameter tags/kernel/others/wlan/ubi). New models
+ * append an enum value and a matching table entry. */
+enum bw_layout { BW_LAYOUT_F7005 = 0, BW_LAYOUT_SG350H = 1, BW_LAYOUT_D840L = 2, BW_LAYOUT_COUNT = 3 };
 enum bw_update_mode { BW_UPDATE_FULL = 0, BW_UPDATE_INITRAMFS_STAGE = 1 };
 enum bw_pkg_mode { BW_PKG_SYSUPGRADE_UBI = 0, BW_PKG_INITRAMFS_SLOT = 1 };
 /* Per-layout platform constants. The installed-code fingerprint is the first
