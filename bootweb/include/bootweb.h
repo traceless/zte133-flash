@@ -16,7 +16,7 @@
 #define BW_BOARD_F7005 "zte_f7005mv3"
 #define BW_BOARD_SG350H "star_sg350h"
 /* Displayed on the recovery page and /api/state; bump for every test build. */
-#define BW_VERSION "2026.12.23-2"
+#define BW_VERSION "2026.12.23-6"
 #define BW_FDT_F7005 "zte,f7005mv3"
 #define BW_FDT_SG350H "star,sg350h"
 /* Test builds define BW_TEST_BASE so bw_test_build() refuses to load them as

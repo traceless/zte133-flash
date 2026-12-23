@@ -104,6 +104,9 @@ static void state(struct server *s,int fd,int code) {
         append(&o,",\"self_sha256\":\"");append(&o,s->self_sha);
         append(&o,"\",\"self_name\":\"");quoted(&o,s->self_name);append(&o,"\"");
     }
+    append(&o,",\"write_capable\":");
+    append(&o,((s->p->nand.capabilities&BW_REQUIRED)==BW_REQUIRED&&s->p->nand.erase&&
+               s->p->nand.write_page)?"true":"false");
     append(&o,",\"can_confirm\":");append(&o,enabled(s)?"true":"false");
     append(&o,",\"can_reboot\":");append(&o,s->task.state==BW_QUEUED||s->task.state==BW_WRITING||
         !s->p->reboot||(s->p->nand.capabilities&BW_REQUIRED)!=BW_REQUIRED?"false":"true");

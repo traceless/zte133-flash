@@ -38,16 +38,16 @@ mtdrw/              板上使用的 mtdrw 二进制及说明
 
 | 用途 | 文件 | 大小 | sha256 |
 | --- | --- | --- | --- |
-| bootweb 程序（裸数据） | `bootweb-f7005.bin` | 146,360 B | `ee338487…a0324b` |
-| bootweb 程序（uImage，写 others 尾部 `0x4C0000`） | `bootweb-f7005.img` | 146,424 B | `e1e4604e…da2b51aa` |
-| bootweb 程序（uImage 副本，写 others 尾部 `0x4C0000`） | `f7005/bootweb-f7005-ubi.img` | 146,424 B | `e1e4604e…da2b51aa` |
+| bootweb 程序（裸数据） | `bootweb-f7005.bin` | 153,912 B | `8acaf435…59e028d5` |
+| bootweb 程序（uImage，写 others 尾部 `0x4C0000`） | `bootweb-f7005.img` | 153,976 B | `1b1f4005…bba12684` |
+| bootweb 程序（uImage 副本，写 others 尾部 `0x4C0000`） | `f7005/bootweb-f7005-ubi.img` | 153,976 B | `1b1f4005…bba12684` |
 | bootweb 网页刷机包 | `...-bootweb.bin` | 17,234,181 B（16.44 MiB） | `3d20c429…e0514fda` |
 | initramfs（TFTP 救砖/临时系统） | `...-initramfs.itb` | 14,306,608 B（13.64 MiB） | `5e361549…d15f779` |
 | sysupgrade（Linux 侧升级 / bootweb 通用） | `...-squashfs-sysupgrade.bin` | 14,817,579 B（14.13 MiB） | `5d07fb42…b5863c49` |
 
 `bootweb.bin` 与 `sysupgrade.bin` 现在可以共用同一份标准 `sysupgrade.bin`：bootweb 遇到裸 squashfs root 会现场生成 `rootfs.ubi`，遇到预构建 UBI 则原样写入。Linux 侧 `sysupgrade` 继续使用同一份包。
 
-> `out/bootweb-f7005.img` 与 `out/bootweb-f7005-ubi.img` 当前是字节相同的副本（sha256 均为 `e1e4604e…da2b51aa`）；`-ubi` 只是便于 bootstrap 引用，不代表额外功能。页面“设备信息”里的“版本”字段显示 bootweb 版本（当前 `2026.12.23-2`）。从 `2026.12.22` 起 bootweb 可在网页里更新自己：只接受同型号的 bootweb `.img`，擦写自己的 256 KiB 槽并回读校验，不需要重新拆机或连 telnet；`2026.12.22-2` 增加 `GET /api/bootweb`，写入前可先下载当前槽位作回滚副本（尾部擦除态自动裁掉）。`2026.12.23-2` 修复了镜像漏编设备指纹导致“能启动但 192.168.9.1 无响应”的问题：构建时必须传 `--f7005-base`，否则 `bw_serve` 会在监听前 fail closed；同版修复了评审发现的三个问题：线性分区（kernel）擦除失败改为中止而不再跳块移位、状态接口对镜像名做 JSON 转义、固件上传时清掉已暂存的 bootweb 镜像。
+> `out/bootweb-f7005.img` 与 `out/bootweb-f7005-ubi.img` 当前是字节相同的副本（sha256 均为 `1b1f4005…bba12684`）；`-ubi` 只是便于 bootstrap 引用，不代表额外功能。页面“设备信息”里的“版本”字段显示 bootweb 版本（当前 `2026.12.23-6`）。从 `2026.12.22` 起 bootweb 可在网页里更新自己：只接受同型号的 bootweb `.img`，擦写自己的 256 KiB 槽并回读校验，不需要重新拆机或连 telnet；`2026.12.22-2` 增加 `GET /api/bootweb`，写入前可先下载当前槽位作回滚副本（尾部擦除态自动裁掉）。`2026.12.23-6` 修复了镜像漏编设备指纹导致“能启动但 192.168.9.1 无响应”的问题：构建时必须传 `--f7005-base`，否则 `bw_serve` 会在监听前 fail closed；同版重排网页：设备信息常显、固件更新与 bootweb 维护分标签页、日志折叠且失败自动展开；并修复了评审发现的三个问题：线性分区（kernel）擦除失败改为中止而不再跳块移位、状态接口对镜像名做 JSON 转义、固件上传时清掉已暂存的 bootweb 镜像。
 
 ## 开启 telnet（设备未开启时）
 

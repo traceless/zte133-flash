@@ -3,61 +3,197 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>设备恢复</title>
 <style>
-:root{--bg:#0b0d11;--glow:#17202e;--panel:#14181f;--panel-2:#0f1319;--border:#232a35;--fg:#e8edf4;--muted:#8f9aab;--accent:#7aa2ff;--accent-fg:#0a0e14;--danger:#f0715c;--warn-border:#7d5f2a;--warn-fg:#e8c877;--good:#4fd1a1;--bad:#ff8a80;--shadow:0 8px 24px rgba(0,0,0,.28);font:16px/1.65 system-ui,sans-serif;color:var(--fg);background:var(--bg);color-scheme:dark}
-:root[data-theme=light]{--bg:#f5f6f8;--glow:#e9effb;--panel:#fff;--panel-2:#f1f3f6;--border:#e3e7ed;--fg:#12181f;--muted:#5e6a79;--accent:#2563eb;--accent-fg:#fff;--danger:#c2543c;--warn-border:#c79a44;--warn-fg:#7a5312;--good:#137a4b;--bad:#b3261e;--shadow:0 8px 24px rgba(18,35,60,.06);color-scheme:light}
-body{max-width:860px;margin:40px auto;padding:0 22px;background:radial-gradient(1000px 520px at 15% -10%,var(--glow),transparent 70%) no-repeat fixed,var(--bg)}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}h1{font-size:1.45rem;margin:0;font-weight:650;letter-spacing:.01em}section{background:var(--panel);padding:22px;margin:18px 0;border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow)}section[hidden]{display:none}h2{font-size:1rem;margin:0 0 16px;display:flex;align-items:center;gap:10px}h2::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(122,162,255,.16)}button,input,select{font:inherit;max-width:100%;box-sizing:border-box}button{background:var(--accent);color:var(--accent-fg);border:0;border-radius:999px;padding:10px 20px;margin:10px 10px 0 0;font-weight:500;cursor:pointer;transition:transform .12s,filter .12s}button:hover:not(:disabled){filter:brightness(1.1);transform:translateY(-1px)}button:disabled{opacity:.4;cursor:default}#theme,#cancel,#reboot{background:transparent;color:var(--fg);border:1px solid var(--border)}#theme{padding:6px 14px;margin:0}.danger{background:var(--danger);color:var(--accent-fg)}.warning{border-color:var(--warn-border);color:var(--warn-fg)}label{display:block;margin-top:16px}input[type=text]{width:100%;padding:10px 12px;background:var(--panel-2);color:inherit;border:1px solid var(--border);border-radius:10px}input[type=text]:focus{outline:2px solid var(--accent);outline-offset:1px}#status{display:inline-block;margin:0 0 12px;padding:4px 13px;border-radius:999px;background:var(--panel-2);border:1px solid var(--border)}progress{width:100%;height:10px;border:0;border-radius:999px;overflow:hidden;background:var(--panel-2);appearance:none;-webkit-appearance:none}progress::-webkit-progress-bar{background:var(--panel-2)}progress::-webkit-progress-value{background:var(--accent);border-radius:999px}progress::-moz-progress-bar{background:var(--accent);border-radius:999px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.65 ui-monospace,monospace;max-height:260px;overflow:auto;background:var(--panel-2);border:1px solid var(--border);border-radius:12px;padding:14px;color:var(--fg)}small{color:var(--muted)}.hidden{display:none}.good{color:var(--good)}.bad{color:var(--bad)}#summary{overflow-wrap:anywhere}
+:root{--bg:#0b0d11;--glow:#17202e;--panel:#14181f;--panel-2:#0f1319;--border:#232a35;--fg:#e8edf4;--muted:#8f9aab;--accent:#7aa2ff;--accent-fg:#0a0e14;--danger:#f0715c;--warn-border:#7d5f2a;--warn-fg:#e8c877;--good:#4fd1a1;--bad:#ff8a80;--ok-border:#245a45;--ok-fg:#9be6c9;--ok-strong:#c7f4e3;--bad-border:#5c2a26;--shadow:0 8px 24px rgba(0,0,0,.28);font:16px/1.65 system-ui,sans-serif;color:var(--fg);background:var(--bg);color-scheme:dark}
+:root[data-theme=light]{--bg:#f5f6f8;--glow:#e9effb;--panel:#fff;--panel-2:#f1f3f6;--border:#e3e7ed;--fg:#12181f;--muted:#5e6a79;--accent:#2563eb;--accent-fg:#fff;--danger:#c2543c;--warn-border:#c79a44;--warn-fg:#7a5312;--good:#137a4b;--bad:#b3261e;--ok-border:#a9dcc6;--ok-fg:#0d6a45;--ok-strong:#0a4f34;--bad-border:#e8bab3;--shadow:0 8px 24px rgba(18,35,60,.06);color-scheme:light}
+body{max-width:880px;margin:36px auto;padding:0 22px;background:radial-gradient(1000px 520px at 15% -10%,var(--glow),transparent 70%) no-repeat fixed,var(--bg)}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}h1{font-size:1.4rem;margin:0;font-weight:650;letter-spacing:.01em}
+.sub{color:var(--muted);font-size:.82rem;margin:0 0 14px}
+section{background:var(--panel);padding:18px 22px;margin:14px 0;border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow)}
+h2{font-size:1rem;margin:0 0 12px;display:flex;align-items:center;gap:10px}h2 .tag{margin-left:auto;font-size:.72rem;color:var(--muted);font-weight:500;letter-spacing:.02em;border:1px solid var(--border);border-radius:999px;padding:2px 10px;background:var(--panel-2)}
+button,input,select{font:inherit;max-width:100%;box-sizing:border-box}
+button{background:var(--accent);color:var(--accent-fg);border:0;border-radius:999px;padding:9px 18px;margin:8px 8px 0 0;font-weight:500;cursor:pointer;transition:filter .12s}
+button:hover:not(:disabled){filter:brightness(1.08)}button:disabled{opacity:.38;cursor:default}
+button.ghost{background:transparent;color:var(--fg);border:1px solid var(--border)}
+button.danger{background:var(--danger);color:var(--accent-fg)}
+#theme{padding:6px 14px;margin:0}
+.hidden{display:none}
+.hint{color:var(--muted);font-size:.8rem;margin:2px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 18px}
+.kv{font-size:.76rem;color:var(--muted)}.kv b{display:block;color:var(--fg);font-weight:500;font-size:.86rem;word-break:break-all}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.chip{font-size:.75rem;border:1px solid var(--border);border-radius:999px;padding:3px 11px;color:var(--muted);background:var(--panel-2);display:inline-flex;gap:6px;align-items:center;font-weight:450}
+.chip b{color:var(--fg);font-weight:600}
+.chip.ok{border-color:var(--ok-border);color:var(--ok-fg)}.chip.ok b{color:var(--ok-strong)}
+.chip.warn{border-color:var(--warn-border);color:var(--warn-fg)}
+.chip.bad{border-color:var(--bad-border);color:var(--bad)}
+.note{border-left:3px solid var(--warn-border);background:rgba(125,95,42,.12);color:var(--warn-fg);padding:10px 14px;border-radius:10px;font-size:.82rem;margin:0 0 12px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.row .grow{flex:1;min-width:160px}
+progress{width:100%;height:9px;border:0;border-radius:999px;overflow:hidden;background:var(--panel-2);appearance:none;-webkit-appearance:none}
+progress::-webkit-progress-bar{background:var(--panel-2)}progress::-webkit-progress-value{background:var(--accent);border-radius:999px}progress::-moz-progress-bar{background:var(--accent);border-radius:999px}
+#status{margin:6px 0 0;font-size:.8rem;color:var(--muted)}#status.good{color:var(--good)}#status.bad{color:var(--bad)}
+.strip{padding:12px 18px}.strip .row{gap:10px}.strip #status{margin:6px 0 0}
+.tabs{display:flex;gap:6px;margin:18px 0 0;border-bottom:1px solid var(--border);padding:0 4px}
+.tab{appearance:none;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:10px 14px;margin:0;border-radius:0;cursor:pointer;font-weight:500}
+.tab[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
+.tab.dangerTab[aria-selected=true]{border-bottom-color:var(--danger);color:var(--danger)}
+.tab[aria-disabled=true]{opacity:.45;cursor:default}
+.panel{display:none}.panel.active{display:block}
+.dangerpanel{border-color:#5c2a26}
+.steps{display:flex;gap:8px;margin:2px 0 16px;flex-wrap:wrap}
+.step{flex:1;min-width:140px;border:1px solid var(--border);border-radius:12px;padding:9px 12px;background:var(--panel-2)}
+.step .t{font-size:.74rem;color:var(--muted)}.step .v{font-size:.86rem;margin-top:2px}
+.step.now{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.step.done .v{color:var(--good)}.step.wait{opacity:.55}
+pre{background:var(--panel-2);border:1px solid var(--border);border-radius:12px;padding:12px;margin:10px 0;font-size:.8rem;line-height:1.55;white-space:pre-wrap;color:#c9d3e0}
+:root[data-theme=light] pre{color:#243040}
+details{background:var(--panel);border:1px solid var(--border);border-radius:16px;margin:14px 0;box-shadow:var(--shadow)}
+details>summary{cursor:pointer;list-style:none;padding:14px 22px;font-size:.95rem;display:flex;gap:10px;align-items:center}
+details>summary::-webkit-details-marker{display:none}
+details>summary .tag{margin-left:auto;font-size:.72rem;color:var(--muted);font-weight:500;border:1px solid var(--border);border-radius:999px;padding:2px 10px;background:var(--panel-2)}
+details>summary .arrow{color:var(--muted);transition:transform .15s}
+details[open]>summary .arrow{transform:rotate(90deg)}
+details .body{padding:0 22px 16px}
+hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
+#logs{max-height:280px;overflow:auto;margin:0}
+.grow{flex:1}
 </style>
-<div class="top"><h1 id="title">设备轻量恢复</h1><button id="theme" type="button" title="切换亮色/暗色">亮色</button></div>
-<section id="notice" class="warning" role="alert" hidden></section>
-<section><h2>设备信息</h2><pre id="device">正在连接…</pre><small>恢复地址 192.168.9.1 · 电脑静态地址 192.168.9.2 · 链路速率自动协商（100M/1G/2.5G）</small></section>
-<section><h2>1. 上传并校验</h2><p id="uploadHint">选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。</p><p>单包上限：<span id="limit">120 MiB</span><span id="limitNote">（squashfs 根逐 PEB 流式生成 UBI，不再额外占用缓冲）</span>。</p>
-<input id="file" type="file" accept=".bin,.tar,.img,.ubi,.itb" aria-label="更新包"><br>
-<button id="upload" disabled>上传并校验</button><button id="cancel" disabled>清除未执行任务</button>
-<label for="up">上传进度</label><progress id="up" max="100" value="0"></progress><div id="uploadText"></div></section>
-<section><h2>2. 校验结果与确认</h2><pre id="summary">尚未上传</pre>
-<div id="confirmation" class="hidden"><p class="warning">U-Boot 更新中断电可能无法开机，需要前级串口救援。本工具不承诺自动回滚。请保持供电和网线连接。</p>
-<p>目标型号：<span id="boardName">设备型号</span></p>
-<button id="confirm" class="danger" disabled>确认写入</button></div></section>
-<section><h2>3. 进度与日志</h2><p id="status">等待设备</p><progress id="progress" max="100" value="0"></progress><pre id="logs" aria-live="polite"></pre>
-<small>浏览器断连不会自动重试刷写。重新打开本页只查询现有任务；写入后仍需重启验证。</small><br>
-<button id="reboot" disabled>重启</button></section>
-<section><h2>4. bootweb 自身升级（仅修复 bootweb 时使用）</h2>
-<p class="warning">只接受 bootweb 的 .img 镜像。写入期间不要断电；bootweb 从内存运行，写入失败不影响当前页面，但下次启动会回到旧镜像或需要 PC 脚本重装。</p>
-<p>当前版本：<span id="bwVer">-</span> · 槽大小：<span id="selfLimit">256 KiB</span></p>
-<input id="selfFile" type="file" accept=".img" aria-label="bootweb 镜像"><br>
-<button id="selfUpload" disabled>上传并校验 bootweb</button><button id="selfApply" class="danger" disabled>写入并校验</button><button id="selfBackup" type="button" disabled>下载当前 bootweb</button>
-<div id="selfText"></div></section>
+
+<div class="top"><h1 id="title">设备轻量恢复</h1><div class="row"><span class="chip" id="conn">连接中</span><button id="theme" class="ghost" type="button">亮色</button></div></div>
+<p class="sub" id="sub">正在连接 192.168.9.1 …</p>
+
+<section>
+  <h2>设备信息<span class="tag">常显</span></h2>
+  <div class="grid">
+    <div class="kv">型号<b id="dModel">—</b></div>
+    <div class="kv">板型标识<b id="dBoard">—</b></div>
+    <div class="kv">基底<b id="dBase">—</b></div>
+    <div class="kv">分区布局<b id="dLayout">—</b></div>
+    <div class="kv">运行方式<b id="dMode">—</b></div>
+    <div class="kv">环境变量<b id="dEnv">—</b></div>
+  </div>
+  <p class="hint" style="margin:12px 0 0">恢复地址 192.168.9.1 · 电脑静态地址 192.168.9.2 · 链路自动协商（100M/1G/2.5G）</p>
+  <div class="chips" style="margin:12px 0 0">
+    <span class="chip" id="cFp">指纹 <b id="cFpV">—</b></span>
+    <span class="chip" id="cWr">写入能力 <b id="cWrV">—</b></span>
+  </div>
+</section>
+
+<div class="tabs" role="tablist">
+  <button class="tab" id="tabFw" role="tab" aria-selected="true" data-tab="fw">固件更新</button>
+  <button class="tab dangerTab" id="tabBw" role="tab" aria-selected="false" data-tab="bw">bootweb 维护</button>
+</div>
+
+<section class="panel active" id="fw">
+  <h2>固件更新<span class="tag">主路径</span></h2>
+  <div class="steps">
+    <div class="step wait" id="s1"><div class="t">第 1 步</div><div class="v">选择镜像</div></div>
+    <div class="step wait" id="s2"><div class="t">第 2 步</div><div class="v">校验并确认</div></div>
+    <div class="step wait" id="s3"><div class="t">第 3 步</div><div class="v">写入并重启</div></div>
+  </div>
+  <p class="hint" id="uploadHint">选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。</p>
+  <p class="hint">单包上限：<span id="limit">120 MiB</span><span id="limitNote">（squashfs / 预构建 UBI）</span></p>
+  <input id="file" type="file" accept=".bin,.tar,.img,.ubi,.itb" aria-label="更新包">
+  <div id="uploadText"></div>
+  <label for="up" class="hint">上传进度</label><progress id="up" max="100" value="0"></progress>
+  <div><button id="upload" type="button" disabled>上传并校验</button></div>
+  <pre id="summary">尚未取得通过校验的包</pre>
+  <div class="note">U-Boot 更新中断电可能无法开机，需要前级串口救援。本工具不承诺自动回滚；写入期间请保持供电和网线连接。</div>
+  <div id="confirmation" class="hidden">
+    <p class="hint">目标型号：<span id="boardName">设备型号</span>。确认后不可撤销；页面断连不会中断写入。</p>
+    <button id="confirm" class="danger" type="button" disabled>确认写入</button>
+  </div>
+</section>
+
+<section class="panel dangerpanel" id="bw">
+  <h2>bootweb 维护<span class="tag"><span id="bwVer">-</span> · 槽 <span id="selfLimit">256 KiB</span></span></h2>
+  <p class="hint">只接受本机型的 bootweb .img。写入期间不要断电；bootweb 从内存运行，写入失败不影响当前页面，但下次启动会回到旧镜像或需要 PC 脚本重装。</p>
+  <div class="chips">
+    <span class="chip" id="cBw">自升级 <b id="cBwV">—</b></span>
+    <span class="chip" id="cBwStage">暂存 <b id="cBwStV">无</b></span>
+  </div>
+  <input id="selfFile" type="file" accept=".img" aria-label="bootweb 镜像">
+  <div id="selfText"></div>
+  <div>
+    <button id="selfUpload" type="button" disabled>上传并校验</button>
+    <button id="selfApply" class="danger" type="button" disabled>写入并校验</button>
+    <button id="selfBackup" class="ghost" type="button" disabled>下载当前 bootweb</button>
+  </div>
+  <div class="note">建议先下载当前 bootweb 作为回滚副本；点“写入并校验”前会再次确认。</div>
+  <hr>
+  <p class="hint" style="margin:0 0 4px">维护操作</p>
+  <button id="cancel" class="ghost" type="button" disabled>清空未执行任务</button>
+</section>
+
+<section id="live" class="strip">
+  <p class="note" id="notice" role="alert" hidden></p>
+  <div class="row">
+    <span class="chip" id="cTask">任务 <b id="cTaskV">—</b></span>
+    <progress id="progress" max="100" value="0" class="grow"></progress>
+    <span class="kv" id="pct">0%</span>
+    <button id="reboot" class="ghost" type="button" disabled>重启</button>
+  </div>
+  <p id="status" aria-live="polite">等待设备</p>
+</section>
+
+<details id="logBox">
+  <summary><span class="arrow">▶</span>运行日志<span class="tag">默认折叠 · 失败自动展开</span></summary>
+  <div class="body"><pre id="logs" aria-live="polite"></pre></div>
+</details>
+
 <script>
 'use strict';
-const $=id=>document.getElementById(id);let state=null,token='',sending=false,polling=false,maxUpload=120*1024*1024;
+const $=id=>document.getElementById(id);
+let state=null,token='',sending=false,polling=false,maxUpload=120*1024*1024,tab='fw';
 const models={'zte_f7005mv3':'F7005MV3'};
 const model=()=>state&&(state.model||models[state.board]||state.board)||'设备';
-const themeKey='bootweb-theme';
-function applyTheme(mode){const dark=mode==='dark'||(mode!=='light'&&!matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.dataset.theme=dark?'dark':'light';$('theme').textContent=dark?'亮色':'暗色';}
-let savedTheme=null;try{savedTheme=localStorage.getItem(themeKey);}catch(e){}
-applyTheme(savedTheme);
-$('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='light'?'dark':'light';try{localStorage.setItem(themeKey,next);}catch(e){}applyTheme(next);};
-const layoutNote=v=>v.layout==='f7005'?'（u-boot/others/parameter tags/kernel/ubi，ubi 233 MiB；rootfs.ubi 写入为整机重置语义）':v.layout==='sg350h'?'（others 尾部 bootweb；仅写 kernel1 initramfs FIT，不写 UBI）':'';
 const mb=n=>Math.round(n/1048576);
 const states={idle:'等待上传',receiving:'接收中',validating:'校验中',ready:'校验通过，等待明确确认',queued:'已确认，等待执行',writing:'正在擦写及读回校验',success:'写入及读回完成；尚待重启验证',failed:'任务失败，未报告成功',cancelled:'任务已取消'};
-function log(s){$('logs').textContent+=(new Date().toLocaleTimeString()+' '+s+'\n');$('logs').scrollTop=$('logs').scrollHeight;}
+const short={idle:'等待上传',receiving:'接收中',validating:'校验中',ready:'待确认',queued:'排队中',writing:'写入中',success:'已完成',failed:'失败',cancelled:'已取消'};
+const brief=s=>s&&s.length>24?s.slice(0,12)+'…'+s.slice(-6):(s||'—');
+const locked=()=>!!state&&(state.state==='queued'||state.state==='writing');
+function applyTheme(mode){const dark=mode==='dark'||(mode!=='light'&&!matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.dataset.theme=dark?'dark':'light';$('theme').textContent=dark?'亮色':'暗色';}
+let savedTheme=null;try{savedTheme=localStorage.getItem('bootweb-theme');}catch(e){}
+applyTheme(savedTheme);
+$('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='light'?'dark':'light';try{localStorage.setItem('bootweb-theme',next);}catch(e){}applyTheme(next);};
+const layoutNote=v=>v.layout==='f7005'?'（u-boot/others/parameter tags/kernel/ubi，ubi 233 MiB）':v.layout==='sg350h'?'（kernel1 initramfs FIT，不写 UBI）':'';
+function log(s){const box=$('logs');box.textContent+=(new Date().toLocaleTimeString()+' '+s+'\n');box.scrollTop=box.scrollHeight;}
 async function post(path,body=''){const r=await fetch(path,{method:'POST',headers:{'X-Bootweb-Token':token,'Content-Type':'application/octet-stream'},body});const v=await r.json();if(!r.ok)throw Error(v.error||('HTTP '+r.status));return v;}
-function buttons(){const ready=state&&state.state==='ready';$('upload').disabled=sending||!state||state.state!=='idle';$('cancel').disabled=sending||!state||!['ready','failed','receiving'].includes(state.state);$('confirmation').classList.toggle('hidden',!ready);$('confirm').disabled=!ready||!state.can_confirm;$('reboot').disabled=sending||!state||!state.can_reboot;const canSelf=state&&state.self_supported&&['idle','failed','success'].includes(state.state);$('selfUpload').disabled=sending||!canSelf;$('selfApply').disabled=sending||!state||!state.self_ready;$('selfBackup').disabled=sending||!state||!state.self_supported;}
-function render(v){const changed=!state||state.state!==v.state;state=v;token=v.token;if(v.upload_capacity)maxUpload=v.upload_capacity;document.title=model()+' 恢复';$('title').textContent=model()+' 轻量恢复';$('boardName').textContent=model();$('notice').textContent=v.notice;$('notice').hidden=!v.notice;const sg=v.layout==='sg350h';$('uploadHint').textContent=sg?'选择 SG350H initramfs.itb 固件（直接写入 kernel1 起始位置，不封槽）。完整上传并通过全部检查之前，不擦除 Flash。':'选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。';$('limit').textContent=sg?'32 MiB':(v.max_squashfs_package?mb(v.max_squashfs_package)+' MiB':'120 MiB');$('limitNote').textContent=sg?'（kernel1 槽 31.5 MiB 可用）':'（squashfs / 预构建 UBI）';$('device').textContent='型号：'+model()+'\n板型标识：'+v.board+'\n基底：'+v.base+'\n分区布局：'+v.layout+layoutNote(v)+'\n运行方式：'+v.mode+'\n环境变量：'+(!v.env||!v.env.known?'不可用':(v.env.needs_repair?'CRC 异常（不会自动修复）':'CRC 正常')+(v.env.ethaddr?' · MAC '+v.env.ethaddr:''));$('status').textContent=(states[v.state]||v.state)+(v.error?'：'+v.error:'');$('status').className=v.state==='failed'?'bad':v.state==='success'?'good':'';$('progress').value=v.total?Math.round(100*v.done/v.total):0;$('bwVer').textContent=v.version||'-';$('selfLimit').textContent=v.self_size?(v.self_size/1024)+' KiB':'不可用';
+function showTab(id,remember){if(id!==tab&&locked())return;tab=id;$('tabFw').setAttribute('aria-selected',String(id==='fw'));$('tabBw').setAttribute('aria-selected',String(id==='bw'));$('fw').classList.toggle('active',id==='fw');$('bw').classList.toggle('active',id==='bw');if(remember){try{history.replaceState(null,'','#'+id);}catch(e){}}}
+$('tabFw').onclick=()=>showTab('fw',true);$('tabBw').onclick=()=>showTab('bw',true);
+function steps(v){const st=v.state,done1=st!=='idle',done2=['queued','writing','success'].includes(st),now3=['queued','writing','success'].includes(st);$('s1').className='step '+(done1?'done':'now');$('s2').className='step '+(done2?'done':now3?'wait':'now');$('s3').className='step '+(st==='success'?'done':now3?'now':'wait');}
+function buttons(){const st=state&&state.state;const ready=st==='ready';$('upload').disabled=sending||!state||st!=='idle';$('cancel').disabled=sending||!state||!['ready','failed','receiving'].includes(st);$('confirmation').classList.toggle('hidden',!ready);$('confirm').disabled=!ready||!state.can_confirm;$('reboot').disabled=sending||!state||!state.can_reboot;const canSelf=state&&state.self_supported&&['idle','failed','success'].includes(st);$('selfUpload').disabled=sending||!canSelf;$('selfApply').disabled=sending||!state||!state.self_ready;$('selfBackup').disabled=sending||!state||!state.self_supported;$('tabBw').setAttribute('aria-disabled',String(locked()));$('tabFw').setAttribute('aria-disabled',String(locked()&&tab!=='fw'));}
+function render(v){const changed=!state||state.state!==v.state;state=v;token=v.token;if(v.upload_capacity)maxUpload=v.upload_capacity;
+document.title=model()+' 恢复';$('title').textContent=model()+' 轻量恢复';
+$('dModel').textContent=model();$('dBoard').textContent=v.board;$('dBase').textContent=brief(v.base);$('dLayout').textContent=v.layout+layoutNote(v);$('dMode').textContent=v.mode;
+$('dEnv').textContent=!v.env||!v.env.known?'不可用':(v.env.needs_repair?'CRC 异常（不会自动修复）':'CRC 正常')+(v.env.ethaddr?' · MAC '+v.env.ethaddr:'');
+$('conn').textContent='已连接';$('conn').className='chip ok';
+$('cFpV').textContent=v.fingerprint_known?'已识别':'未识别';$('cFp').className='chip '+(v.fingerprint_known?'ok':'bad');
+$('cWrV').textContent=v.write_capable?'已解锁':'受限';$('cWr').className='chip '+(v.write_capable?'ok':'bad');
+$('cTaskV').textContent=short[v.state]||v.state;$('cTask').className='chip '+(v.state==='failed'?'bad':v.state==='success'?'ok':v.state==='writing'?'warn':'');
+$('notice').textContent=v.notice;$('notice').hidden=!v.notice;
+$('status').textContent=(states[v.state]||v.state)+(v.error?'：'+v.error:'')+(v.phase?' · '+v.phase:'');$('status').className=v.state==='failed'?'bad':v.state==='success'?'good':'';
+const pct=v.total?Math.round(100*v.done/v.total):0;$('progress').value=pct;$('pct').textContent=pct+'%';
+const sg=v.layout==='sg350h';$('uploadHint').textContent=sg?'选择 SG350H initramfs.itb 固件（直接写入 kernel1 起始位置，不封槽）。完整上传并通过全部检查之前，不擦除 Flash。':'选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。';
+$('limit').textContent=sg?'32 MiB':(v.max_squashfs_package?mb(v.max_squashfs_package)+' MiB':'120 MiB');$('limitNote').textContent=sg?'（kernel1 槽 31.5 MiB 可用）':'（squashfs / 预构建 UBI）';
+$('bwVer').textContent=v.version||'-';$('selfLimit').textContent=v.self_size?(v.self_size/1024)+' KiB':'不可用';
+$('cBwV').textContent=v.self_supported?'可用':'不可用';$('cBw').className='chip '+(v.self_supported?'ok':'bad');
+$('cBwStV').textContent=v.self_ready?'有':'无';$('cBwStage').className='chip '+(v.self_ready?'warn':'');
+steps(v);
 if(v.result){$('summary').textContent='类型：'+v.result.kind+'\n包 SHA256：'+v.result.sha256+'\n'+v.result.writes.map(s=>s.name+'：'+s.length+' 字节 / 容量 '+s.capacity+' 字节\nSHA256 '+s.sha256).join('\n');}else $('summary').textContent='尚未取得通过校验的包';
-if(v.phase)$('status').textContent+=' · '+v.phase;if(changed)log($('status').textContent);buttons();}
-async function refresh(){if(polling)return;polling=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json());}catch(e){const writing=state&&state.state==='writing';$('status').textContent=writing?'擦写进行中，连接暂时不可用（请勿断电，页面会自动重连）':'连接中断：'+e.message+'。不会自动重试写入。';$('status').className=writing?'':'bad';$('upload').disabled=$('confirm').disabled=$('reboot').disabled=true;}finally{polling=false;}}
-/* 确认改为弹窗二次确认，不再要求输入机型 */
+if(v.state==='failed'){$('logBox').open=true;$('logs').scrollTop=$('logs').scrollHeight;}
+if(changed)log($('status').textContent);buttons();}
+async function refresh(){if(polling)return;polling=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json());}catch(e){const writing=state&&state.state==='writing';$('conn').textContent=writing?'连接中断':'未连接';$('conn').className='chip bad';$('status').textContent=writing?'擦写进行中，连接暂时不可用（请勿断电，页面会自动重连）':'连接中断：'+e.message+'。不会自动重试写入。';$('status').className=writing?'':'bad';$('upload').disabled=$('confirm').disabled=$('reboot').disabled=true;}finally{polling=false;}}
 function showFile(){const f=$('file').files[0];if(!f){$('uploadText').textContent='';$('uploadText').className='';return;}const bad=f.size<1536||f.size>maxUpload;$('uploadText').textContent=f.name+' · '+(f.size/1048576).toFixed(1)+' MiB'+(bad?'（超出上限 '+mb(maxUpload)+' MiB）':'');$('uploadText').className=bad?'bad':'good';buttons();}
 $('file').onchange=showFile;
 $('upload').onclick=()=>{const file=$('file').files[0];if(!file)return log('请先选择更新包');if(file.size<1536||file.size>maxUpload)return log('文件长度超出上限 '+mb(maxUpload)+' MiB');sending=true;buttons();const x=new XMLHttpRequest();x.open('POST','/api/upload');x.setRequestHeader('X-Bootweb-Token',token);x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable){$('up').value=100*e.loaded/e.total;$('uploadText').textContent=e.loaded+' / '+e.total+' 字节';}};x.onload=()=>{sending=false;try{const v=JSON.parse(x.responseText);if(x.status>=400)throw Error(v.error||'校验失败');render(v);log('完整上传与校验结束');}catch(e){log(e.message);refresh();}buttons();};x.onerror=()=>{sending=false;log('上传连接中断，不会执行或重试写入');refresh();};x.send(file);};
-$('selfBackup').onclick=()=>{if(!state||!state.self_supported)return;if(!confirm('下载当前 bootweb 备份？约 256 KiB，请妥善保存。'))return;location='/api/bootweb';};
-$('confirm').onclick=async()=>{if(!state||state.state!=='ready')return;const id=state.id,digest=state.result.sha256;const ok=confirm('确认写入 '+state.result.kind+'？\nSHA256 '+digest+'\n更新中断电可能无法开机，需要串口救援。\n请勿断电。');if(!ok)return;$('confirm').disabled=true;try{render(await post('/api/confirm',id+'\n'+digest+'\n'));}catch(e){log(e.message);refresh();}};
+$('confirm').onclick=async()=>{if(!state||state.state!=='ready')return;const id=state.id,digest=state.result.sha256;if(!confirm('确认写入 '+state.result.kind+'？\nSHA256 '+digest+'\n更新中断电可能无法开机，需要串口救援。\n请勿断电。'))return;$('confirm').disabled=true;try{render(await post('/api/confirm',id+'\n'+digest+'\n'));}catch(e){log(e.message);refresh();}};
 $('cancel').onclick=async()=>{try{render(await post('/api/cancel'));}catch(e){log(e.message);}};
 $('reboot').onclick=async()=>{if(!confirm('确认重启？重启后须检查系统与 U-Boot，才算完成升级验证。'))return;try{await post('/api/reboot');log('已请求重启');}catch(e){log(e.message);}};
+$('selfBackup').onclick=()=>{if(!state||!state.self_supported)return;if(!confirm('下载当前 bootweb 备份？约 256 KiB，请妥善保存。'))return;location='/api/bootweb';};
 $('selfFile').onchange=()=>{const f=$('selfFile').files[0];if(!f){$('selfText').textContent='';return;}const max=(state&&state.self_size)||262144;const bad=f.size<65||f.size>max;$('selfText').textContent=f.name+' · '+f.size+' 字节'+(bad?'（长度不符合 bootweb 镜像）':'');$('selfText').className=bad?'bad':'good';};
 $('selfUpload').onclick=()=>{const file=$('selfFile').files[0];if(!file)return log('请先选择 bootweb 镜像');const max=(state&&state.self_size)||262144;if(file.size<65||file.size>max)return log('bootweb 镜像长度超出槽大小');sending=true;buttons();const x=new XMLHttpRequest();x.open('POST','/api/self');x.setRequestHeader('X-Bootweb-Token',token);x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable)$('selfText').textContent=e.loaded+' / '+e.total+' 字节';};x.onload=()=>{sending=false;try{const v=JSON.parse(x.responseText);if(x.status>=400)throw Error(v.error||'校验失败');render(v);$('selfText').textContent='校验通过：'+v.self_name+' · '+v.self_sha256.slice(0,16)+'…';$('selfText').className='good';log('bootweb 镜像已校验，可写入');}catch(e){$('selfText').textContent=e.message;$('selfText').className='bad';log(e.message);refresh();}buttons();};x.onerror=()=>{sending=false;log('上传连接中断，不会写入 bootweb');refresh();};x.send(file);};
 $('selfApply').onclick=async()=>{if(!state||!state.self_ready)return;if(!confirm('确认覆盖 bootweb？\n写入后请重启，并在启动时验证网页仍可打开。\n写入期间不要断电。'))return;$('selfApply').disabled=true;try{const v=await post('/api/self/apply');log('bootweb 已写入并通过回读校验：'+v.sha256.slice(0,16)+'…');$('selfText').textContent='写入成功，请点“重启”让新 bootweb 生效';$('selfText').className='good';}catch(e){log(e.message);$('selfText').textContent=e.message;$('selfText').className='bad';}refresh();};
+showTab(location.hash==='#bw'?'bw':'fw',false);
 let timer=null;function schedule(){clearTimeout(timer);const busy=sending||(state&&state.state==='writing');timer=setTimeout(()=>{if(!document.hidden)refresh();schedule();},busy?4000:1500);}
 refresh();schedule();document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 </script>

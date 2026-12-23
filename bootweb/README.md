@@ -58,7 +58,7 @@ python3 tools/build.py --vendor-ram --vendor-write \
 python3 tools/mk_f7005_img.py
 ```
 
-`mk_f7005_img.py` 读取 `.build/bootweb-write.bin` 和 ELF 入口，打成 legacy uImage（load/entry `0x93000000`），输出 `out/bootweb-f7005-ubi.img`。时间戳默认固定为参考构建值，重复构建字节一致：146,424 B（`0x23BF8`）、整文件 CRC32 `0x1108D146`、sha256 `e1e4604e…da2b51aa`；需要不同时间戳时加 `--timestamp <epoch>`。设备侧 `base` 可用 `dd if=/dev/mtd0 bs=131072 count=1 2>/dev/null | sha256sum` 取得（或在 bootweb `/api/state` 的 `base` 字段查看）。
+`mk_f7005_img.py` 读取 `.build/bootweb-write.bin` 和 ELF 入口，打成 legacy uImage（load/entry `0x93000000`），输出 `out/bootweb-f7005-ubi.img`。时间戳默认固定为参考构建值，重复构建字节一致：153,976 B（`0x25978`）、整文件 CRC32 `0xF5247015`、sha256 `1b1f4005…bba12684`；需要不同时间戳时加 `--timestamp <epoch>`。设备侧 `base` 可用 `dd if=/dev/mtd0 bs=131072 count=1 2>/dev/null | sha256sum` 取得（或在 bootweb `/api/state` 的 `base` 字段查看）。
 
 ## 本机页面预览
 
@@ -85,7 +85,7 @@ python3 tools/mk_f7005_img.py
 
 ## bootweb 自身升级
 
-bootweb 带 bug 时如果只能用 PC 脚本重装，设备就可能永久刷不进去。页面第 4 节“bootweb 自身升级”解决这个问题：直接上传新的 bootweb `.img`，由正在运行的 bootweb 原地重写自己的 NAND 槽。
+bootweb 带 bug 时如果只能用 PC 脚本重装，设备就可能永久刷不进去。页面“bootweb 维护”标签解决这个问题：直接上传新的 bootweb `.img`，由正在运行的 bootweb 原地重写自己的 NAND 槽。
 
 - 槽位：F7005 为 `0x4C0000..0x500000`，SG350H 为 `0x47C0000..0x4800000`，大小都是 256 KiB（`0x40000`）。bootweb 从 RAM `0x93000000` 运行，因此擦写自身槽不会中断当前进程。
 - 只接受 `tools/mk_f7005_img.py` 打出的同一机型镜像：校验 uImage 头（magic、头/数据 CRC、load/entry `0x93000000`、OS `0x11`、ARCH `0x16`、TYPE `0x01`、COMP `0x00`）和 name 前缀（`bootweb-f7005` / `bootweb-sg350h`），跨板镜像直接拒绝。
