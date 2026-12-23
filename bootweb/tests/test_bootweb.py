@@ -103,9 +103,9 @@ class ValidatorTests(unittest.TestCase):
                 p = sys_parts_f7005()
                 p["dtb"] = fdt_f7005(**case)
                 self.reject(system(p), "FDT")
-        # Layout 1 is SG350H and has its own package/DTB gates; every id
-        # outside the compiled table fails closed.
-        for layout in (2, 3, 4, 5, 0xffffffff):
+        # Layout 1 is SG350H, layout 2 the G7716V6 installer; every id outside
+        # the compiled table fails closed.
+        for layout in (3, 4, 5, 0xffffffff):
             rc, message = self.raw(system(), layout)
             self.assertNotEqual(rc, 0, layout)
             self.assertIn("unsupported partition layout id", message)
@@ -115,6 +115,17 @@ class ValidatorTests(unittest.TestCase):
             struct.pack_into(">I", data, off, word)
             p["dtb"] = bytes(data)
             self.reject(system(p), "FDT")
+
+    def test_g7716_layout_is_installer_only(self):
+        # Layout 2 is bound to the measured G7716V6 fingerprint but accepts no
+        # firmware package: the stock 14 partitions (wlan/usercfg included)
+        # stay read-only and only bootweb's own slot is maintainable.
+        self.assertEqual(self.core.bases["g7716"],
+                         hashlib.sha256(b"G" * 0x20000).hexdigest())
+        with self.assertRaisesRegex(ValidationError, "only installs bootweb"):
+            self.core.validate(system(), layout="g7716")
+        with self.assertRaisesRegex(ValidationError, "only installs bootweb"):
+            self.core.validate(system(), layout="g7716", base="0" * 64)
 
     def test_bad_crc_and_truncated_kernel(self):
         for off, text in ((4, "header CRC"), (70, "data CRC")):
@@ -958,10 +969,43 @@ class SourceTests(unittest.TestCase):
         code = "\n".join(line for line in source.splitlines()
                          if not line.lstrip().startswith(("*", "/*", "//")))
         self.assertNotIn("run_command", code)  # the only mention is the warning comment
-        self.assertIn("(120u * 1024u * 1024u)", source)
+        self.assertIn("(100u * 1024u * 1024u)", source)
         self.assertIn("D4 per-boot random token", source)
         self.assertIn("p->upload_capacity = sizeof(bw_upload);", source)
         self.assertIn("0x82000000ull", source)
+
+    def test_g7716_window_leds_are_gpio4_line2_to_line5(self):
+        entry = (ROOT / "adapter/entry.c").read_text()
+        # Measured 2026-12-23 on the panel: driving gpio4 line2..line5 low lit
+        # LAN1..LAN4 together, so all four lamps blink for the window cue.
+        self.assertIn("#define BW_G7716_LED_BITS    0x003cu", entry)
+        self.assertIn("#define BW_G7716_LED_MUX_MASK 0x00000f00u", entry)
+        self.assertIn("#define BW_G7716_LED_MUX_GPIO 0x00000f00u", entry)
+
+    def test_g7716_reset_is_gpio1_line9(self):
+        entry = (ROOT / "adapter/entry.c").read_text()
+        # Measured on a G7716V6: holding Reset pulls gpio1 line9 low.
+        # gpio1 line9 = GPIO25 -> pin 66 = p5-0, bank5 mux 0x10e20014
+        # bits[1:0] = 3, data 0x10d10054 bit9.
+        self.assertIn("#define BW_RESET_PINMUX   0x10e20014u", entry)
+        self.assertIn("#define BW_RESET_MUX_MASK 0x00000003u", entry)
+        self.assertIn("#define BW_RESET_MUX_GPIO 0x00000003u", entry)
+        self.assertIn("#define BW_RESET_DATA     0x10d10054u", entry)
+        self.assertIn("#define BW_RESET_BIT      0x0200u", entry)
+        self.assertIn("static int bw_reset_gate(void) {", entry)
+        # A boot without `serve` or the key clears the RAM staging magic and
+        # returns before touching NAND/net.
+        self.assertIn("if(!gate) { bw_ramboot_clear();", entry)
+        vendor = (ROOT / "adapter/vendor_ram.c").read_text()
+        # The encrypted U-Boot has no recovered link address: derive it from gd
+        # inside the 1 GiB DRAM window instead of hard-coding a guess.
+        self.assertIn("#define BW_LAYOUT_ID      BW_LAYOUT_G7716", vendor)
+        self.assertIn("#define BW_UB_DERIVE_BASE 1", vendor)
+        self.assertIn("if ((addr - off) & 0x1FFFFFu) return -1;", vendor)
+        self.assertIn("#define BW_DRAM_START     0x80000000ull", vendor)
+        # Installer caps exclude root/kernel writes and the write window is empty.
+        self.assertIn("#define BW_WRITE_CAPS     (BW_REQUIRED | BW_CAP_NATIVE_LAYOUT)", vendor)
+        self.assertIn("#define BW_WRITE_END   0u", vendor)
 
     def test_f7005_badblock_query_uses_byte_offsets(self):
         source = (ROOT / "adapter/vendor_ram.c").read_text(encoding="utf-8")

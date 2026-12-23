@@ -31,6 +31,11 @@ struct bw_platform {
     /* Optional serial-side exit for RAM trials, checked only BETWEEN tasks.
      * No HTTP route exposes this. Never abandons an accepted flash task. */
     int (*stop_requested)(void *);
+    /* RAM-boot staging: an uploaded FIT is received here and then booted by
+     * the U-Boot boot command (`bootm <ramboot>`), never stored on flash.
+     * Zero disables the /api/ramboot route. */
+    void *ramboot;
+    size_t ramboot_capacity;
 };
 BW_API int bw_serve(struct bw_platform *);
 int bw_vendor_attach(struct bw_platform *, int argc, char *const argv[]);

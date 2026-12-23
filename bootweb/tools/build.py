@@ -27,7 +27,7 @@ def main():
                    else ROOT / ".build/toolchain/zig-x86_64-linux-0.14.1/zig")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", type=Path, default=default_zig)
-    parser.add_argument("--board", choices=("f7005", "sg350h"), default="f7005",
+    parser.add_argument("--board", choices=("f7005", "sg350h", "g7716"), default="f7005",
                         help="select native adapter constants/output name")
     parser.add_argument("--host-only", action="store_true")
     parser.add_argument("--test-core", action="store_true", help="also build isolated synthetic-NAND test DLL")
@@ -47,6 +47,9 @@ def main():
                              "Empty logs the measured value and fails closed")
     parser.add_argument("--sg350h-base", metavar="SHA256", default="",
                         help="expected SHA256 of the SG350H boot 0x0..0x20000 block. "
+                             "Empty logs the measured value and fails closed")
+    parser.add_argument("--g7716-base", metavar="SHA256", default="",
+                        help="expected SHA256 of the G7716V6 u-boot 0x0..0x20000 block. "
                              "Empty logs the measured value and fails closed")
     parser.add_argument("--allow-unknown-base", action="store_true",
                         help="admit a vendor build without a fingerprint; such an image "
@@ -73,17 +76,20 @@ def main():
     suffix = ".dll" if sys.platform == "win32" else ".so"
     fake_f7005 = hashlib.sha256(b"B" * 0x20000).hexdigest()
     fake_sg350h = hashlib.sha256(b"S" * 0x20000).hexdigest()
+    fake_g7716 = hashlib.sha256(b"G" * 0x20000).hexdigest()
     host_flags = [*flags, *(["-fsanitize=undefined", "-fsanitize-trap=undefined"] if args.ubsan else [])]
     command = [str(zig), "cc", *host_flags, *map(str, SOURCES), "-shared"]
     if sys.platform != "win32":
         command += ["-fPIC"]
     subprocess.run([*command, '-DBW_BASE_F7005="' + args.f7005_base + '"',
                     '-DBW_BASE_SG350H="' + args.sg350h_base + '"',
+                    '-DBW_BASE_G7716="' + args.g7716_base + '"',
                     "-o", str(build / ("bootweb" + suffix))], check=True)
     if args.test_core:
         subprocess.run([*command, '-DBW_TEST_BASE="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_F7005="' + fake_f7005 + '"',
-                        '-DBW_TEST_BASE_SG350H="' + fake_sg350h + '"', "-o",
+                        '-DBW_TEST_BASE_SG350H="' + fake_sg350h + '"',
+                        '-DBW_TEST_BASE_G7716="' + fake_g7716 + '"', "-o",
                         str(build / ("bootweb-test" + suffix))], check=True)
     if not args.host_only or args.test_service:
         html = (ROOT / "web/index.html").read_bytes()
@@ -97,6 +103,7 @@ def main():
                         '-DBW_TEST_BASE="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_F7005="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_SG350H="' + fake_sg350h + '"',
+                        '-DBW_TEST_BASE_G7716="' + fake_g7716 + '"',
                         "-o", str(build / ("bootweb-service-test" + suffix))], check=True)
     if not args.host_only or args.test_net:
         lwip = args.lwip_dir.resolve()
@@ -109,18 +116,25 @@ def main():
                         str(ROOT / "src/hash.c"), "-shared", *([] if sys.platform == "win32" else ["-fPIC"]),
                         "-o", str(build / ("bootweb-net-test" + suffix))], check=True)
     if not args.host_only:
-        prefix = "bootweb-sg350h" if args.board == "sg350h" else "bootweb"
+        prefix = {"sg350h": "bootweb-sg350h", "g7716": "bootweb-g7716"}.get(args.board, "bootweb")
         if args.vendor_ram:
-            base = args.sg350h_base if args.board == "sg350h" else args.f7005_base
+            base = {"sg350h": args.sg350h_base,
+                    "g7716": args.g7716_base}.get(args.board, args.f7005_base)
             if not base and not args.allow_unknown_base:
                 parser.error("--vendor-ram needs --" + args.board + "-base <sha256>: an "
                              "empty fingerprint makes bw_serve fail closed before listen, so "
                              "the flashed image boots and logs but can never serve HTTP")
+            if args.board == "g7716" and not args.vendor_write:
+                parser.error("--board g7716 is an installer: pass --vendor-write so the "
+                             "bootweb slot can be rewritten (the firmware window stays empty)")
             define = ["-DBW_VENDOR_RAM_ENABLE=1",
                       '-DBW_BASE_F7005="' + args.f7005_base + '"',
-                      '-DBW_BASE_SG350H="' + args.sg350h_base + '"']
+                      '-DBW_BASE_SG350H="' + args.sg350h_base + '"',
+                      '-DBW_BASE_G7716="' + args.g7716_base + '"']
             if args.board == "sg350h":
                 define.append("-DBW_SG350H=1")
+            elif args.board == "g7716":
+                define.append("-DBW_G7716=1")
             if args.vendor_write:
                 define.append("-DBW_VENDOR_WRITE_ENABLE=1")
                 name = prefix + "-write"
@@ -144,7 +158,11 @@ def main():
                         *link, "-o", str(elf)], check=True)
         subprocess.run([str(zig), "objcopy", "--output-target", "binary", str(elf),
                         str(build / (name + ".bin"))], check=True)
-    if args.vendor_write:
+    if args.board == "g7716" and args.vendor_write:
+        print("Built G7716V6 installer. Only the bootweb slot 0x4C0000..0x500000 is "
+              "writable; firmware flashing is disabled and the stock 14 partitions are "
+              "never touched. No device was contacted.")
+    elif args.vendor_write:
         print("Built C core. WRITE build: erase/page-write/reset are live for root+kernel; "
               "u-boot/env/bootweb/parameter tags stay locked. No device was contacted.")
     elif args.f7005_write_test:

@@ -14,6 +14,8 @@ F7005_BOARD = "zte_f7005mv3"
 F7005_PREFIX = "sysupgrade-" + F7005_BOARD
 SG350H_BOARD = "star_sg350h"
 SG350H_PREFIX = "sysupgrade-" + SG350H_BOARD
+G7716_BOARD = "zte_g7716v6"
+G7716_PREFIX = "sysupgrade-" + G7716_BOARD
 SG350H_MAGIC = bytes.fromhex("999999994444444455555555aaaaaaaa")
 # whole-flash child first, then the third-party 5-partition table; DT order is
 # the /dev/mtdN numbering, exactly as zx279133-zte-f7005mv3.dts declares it.
@@ -230,6 +232,10 @@ def nand_seed_f7005():
 
 def nand_seed_sg350h():
     return b"S" * 0x20000 + b"E" * 0x1e0000
+
+
+def nand_seed_g7716():
+    return b"G" * 0x20000 + b"E" * 0x1e0000
 
 
 def sg350h_initramfs(*, payload=None, dtb_board="star,sg350h", config="conf@00080002"):

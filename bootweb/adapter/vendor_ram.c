@@ -57,7 +57,24 @@
 #define BW_UART_BASE 0x10d0d000u
 #define BW_UART_DR   0x04u
 
-#ifdef BW_SG350H
+#ifdef BW_G7716
+/* G7716V6 U-Boot V3.0.6P1N13 is an encrypted vendor image with no recovered
+ * link address (docs/G7716V6-可行性评审.md). Do not guess one: derive the base
+ * from gd's own relocaddr/reloc_off and keep the result inside the 1 GiB DRAM
+ * window declared by mem=1024M and patch=0xbff70000. Only the bootweb slot is
+ * writable; the firmware window below is deliberately empty, so this build can
+ * never touch the stock 14-partition table. */
+#define BW_LAYOUT_ID      BW_LAYOUT_G7716
+#define BW_UB_DERIVE_BASE 1
+#define BW_DRAM_START     0x80000000ull
+#define BW_DRAM_END       0xC0000000ull
+/* Self-update slots are 256 KiB and firmware flashing is disabled on this
+ * layout, so 1 MiB is ample. The 120 MiB buffer pushed __bss_end to
+ * 0x9A90F65C, into the vendor U-Boot stack: the entry BSS wipe then destroyed
+ * the return frame and the board hung after the gate. */
+#define BW_UPLOAD_BYTES   (1u * 1024u * 1024u)
+#define BW_WRITE_CAPS     (BW_REQUIRED | BW_CAP_NATIVE_LAYOUT)
+#elif defined(BW_SG350H)
 /* SG350H U-Boot 2021.01 reports relocaddr=0x9FF41000 with reloc off=0x17F41000,
  * i.e. link base 0x88000000; MTD is "nand0" with 64-byte OOB. */
 #define BW_LAYOUT_ID      BW_LAYOUT_SG350H
@@ -69,7 +86,10 @@
  * with reloc off=0x1D6A7000, i.e. link base 0x82000000. */
 #define BW_LAYOUT_ID      BW_LAYOUT_F7005
 #define BW_UB_LINK_BASE   0x82000000ull
-#define BW_UPLOAD_BYTES   (120u * 1024u * 1024u)
+/* The buffer holds the uploaded package for validation; bw_execute() streams
+ * the generated rootfs.ubi PEB by PEB from it, so it is not a second image.
+ * 100 MiB covers the largest packages seen (~36 MB) with ample headroom. */
+#define BW_UPLOAD_BYTES   (100u * 1024u * 1024u)
 #define BW_WRITE_CAPS     (BW_REQUIRED | BW_CAP_ROOT_WRITE | BW_CAP_KERNEL_WRITE | BW_CAP_NATIVE_LAYOUT)
 #endif
 /* recv() loads the vendor RX hook from a fixed image-relative slot. Measured
@@ -160,6 +180,12 @@ _Static_assert(__builtin_offsetof(struct bw_ub_erase_info, next) == 0x50, "erase
 #define BW_WRITE_END   0x4200000u
 #define BW_ROOT_START  0u
 #define BW_ROOT_END    0u
+#elif defined(BW_G7716)
+/* Installer only: no firmware span exists, so every checked write fails. */
+#define BW_WRITE_START 0u
+#define BW_WRITE_END   0u
+#define BW_ROOT_START  0u
+#define BW_ROOT_END    0u
 #else
 #define BW_WRITE_START 0x700000u
 #define BW_WRITE_END   0x1700000u
@@ -187,6 +213,13 @@ static int bw_same_text(const char *a, const char *b) {
 }
 
 static uintptr_t bw_ub_delta;
+/* U-Boot's link base. Measured boards compile it in; an encrypted, unmeasured
+ * vendor build (G7716V6) derives it from gd so no address is guessed. */
+#ifdef BW_UB_LINK_BASE
+static uintptr_t bw_ub_base = BW_UB_LINK_BASE;
+#else
+static uintptr_t bw_ub_base;
+#endif
 static struct bw_ub_mtd *bw_mtd;
 static struct bw_ub_eth_dev *bw_eth;
 static uint8_t bw_mac[6];
@@ -325,7 +358,7 @@ static uint64_t bw_milliseconds(void *context) {
  * image could repurpose x18. */
 extern uintptr_t bw_entry_x18;
 static int bw_ptr_in_uboot(uintptr_t p) {
-    uintptr_t start = BW_UB_LINK_BASE + bw_ub_delta;
+    uintptr_t start = bw_ub_base + bw_ub_delta;
     return p >= start && p < start + 0x400000u;
 }
 static int bw_ub_init(void) {
@@ -336,7 +369,11 @@ static int bw_ub_init(void) {
     bw_log_text("[bootweb] uboot gd=0x");
     bw_log_hex(gd, 16);
     bw_log_text("\r\n");
+#ifdef BW_UB_DERIVE_BASE
+    if (gd < BW_DRAM_START || gd >= BW_DRAM_END) return -1;
+#else
     if (gd < 0x9E000000ull || gd >= 0xA0000000ull) return -1;
+#endif
     off = *(volatile uint64_t *)(gd + BW_GD_RELOC_OFF);
     addr = *(volatile uint64_t *)(gd + BW_GD_RELOCADDR);
     bw_log_text("[bootweb] uboot reloc off=0x");
@@ -344,15 +381,25 @@ static int bw_ub_init(void) {
     bw_log_text(" relocaddr=0x");
     bw_log_hex(addr, 16);
     bw_log_text("\r\n");
-    if (addr >= 0x9E000000ull && addr < 0xA0000000ull) {
-        bw_log_text("[bootweb] uboot word@relocaddr=0x");
-        bw_log_hex(*(volatile uint64_t *)addr, 16);
-        bw_log_text("\r\n");
-    }
     if (off == 0 || (off & 0xFFFu)) return -1;
+#ifdef BW_UB_DERIVE_BASE
+    /* One consistent pair, both inside this board's DRAM. relocaddr is the
+     * relocated image base, so link_base = relocaddr - reloc_off; requiring a
+     * 2 MiB-aligned link base keeps a bogus gd from passing as a U-Boot image. */
+    if (addr < BW_DRAM_START || addr >= BW_DRAM_END || addr <= off) return -1;
+    if ((addr - off) & 0x1FFFFFu) return -1;
+    bw_ub_base = (uintptr_t)(addr - off);
+    bw_log_text("[bootweb] uboot link base=0x");
+    bw_log_hex(bw_ub_base, 16);
+    bw_log_text("\r\n");
+#else
     if (addr != BW_UB_LINK_BASE + off) return -1;
     if (addr < 0x9E000000ull || addr >= 0xA0000000ull) return -1;
-    magic = *(volatile uint64_t *)(BW_UB_LINK_BASE + off);
+#endif
+    bw_log_text("[bootweb] uboot word@relocaddr=0x");
+    bw_log_hex(*(volatile uint64_t *)addr, 16);
+    bw_log_text("\r\n");
+    magic = *(volatile uint64_t *)(bw_ub_base + off);
     /* The vendor image is a secure-boot build with no recovered magic, so only
      * require a live code stream (not an erased/zero page). The gd/off/addr
      * consistency checks above remain the real gate. */
@@ -374,19 +421,33 @@ static int bw_ub_init(void) {
  * read-only probes: (a) find the "spi-nand0" string, then the qwords that
  * point at it (the mtd_info name field); (b) fingerprint size/erasesize/
  * writesize/oobsize. Nothing here calls into U-Boot; it only dumps. */
+#ifdef BW_G7716
+/* 1 GiB DRAM window; narrowed to ±64 MiB around the relocated image at
+ * discovery time, because U-Boot globals live inside its own loaded image. */
+#define BW_SCAN_START   0x80000000ull
+#define BW_SCAN_END     0xC0000000ull
+#define BW_MTD_NAME     "spi-nand0"
+#define BW_MTD_NAME_LEN 10u
+#define BW_MTD_OOB_SIZE 0x80u
+#elif defined(BW_SG350H)
 #define BW_SCAN_START   0x9E000000ull
 #define BW_SCAN_END     0xA0000000ull
-#ifdef BW_SG350H
 #define BW_MTD_NAME     "nand0"
 #define BW_MTD_NAME_LEN 5u
 #define BW_MTD_OOB_SIZE 0x40u
 #else
+#define BW_SCAN_START   0x9E000000ull
+#define BW_SCAN_END     0xA0000000ull
 #define BW_MTD_NAME     "spi-nand0"
 #define BW_MTD_NAME_LEN 10u
 #define BW_MTD_OOB_SIZE 0x80u
 #endif
 #define BW_DUMP_BYTES   0x100u
 #define BW_DISCOVER_MAX 4u
+/* Measured boards scan their fixed window; the derived build shrinks it to the
+ * relocated image neighbourhood before the first probe. */
+static uintptr_t bw_scan_start = BW_SCAN_START;
+static uintptr_t bw_scan_end = BW_SCAN_END;
 
 static uintptr_t bw_find_text(uintptr_t start, uintptr_t end) {
     uintptr_t p;
@@ -696,16 +757,29 @@ static int bw_mtd_candidate(uintptr_t p) {
 static int bw_discover_mtd(void) {
     uintptr_t p, str;
     unsigned found = 0, refs = 0;
-    bw_log_text("[bootweb] scan 0x9e000000-0xa0000000\r\n");
-    str = bw_find_text(BW_SCAN_START, BW_SCAN_END);
+#ifdef BW_UB_DERIVE_BASE
+    /* U-Boot globals (including struct mtd_info) live inside the relocated
+     * image, so probe ±64 MiB around it instead of sweeping all 1 GiB. */
+    {
+        uintptr_t center = bw_ub_base + bw_ub_delta;
+        bw_scan_start = center > 0x4000000u ? center - 0x4000000u : BW_DRAM_START;
+        bw_scan_end = center + 0x4000000u < BW_DRAM_END ? center + 0x4000000u : BW_DRAM_END;
+    }
+#endif
+    bw_log_text("[bootweb] scan 0x");
+    bw_log_hex(bw_scan_start, 8);
+    bw_log_text("-0x");
+    bw_log_hex(bw_scan_end, 8);
+    bw_log_text("\r\n");
+    str = bw_find_text(bw_scan_start, bw_scan_end);
     bw_log_text("[bootweb] name-str=0x");
     bw_log_hex(str, 16);
     bw_log_text("\r\n");
-    if (str) refs = bw_find_refs(BW_SCAN_START, BW_SCAN_END, str);
+    if (str) refs = bw_find_refs(bw_scan_start, bw_scan_end, str);
     bw_log_text("[bootweb] refs=");
     bw_log_hex(refs, 2);
     bw_log_text("\r\n");
-    for (p = BW_SCAN_START; p + BW_DUMP_BYTES < BW_SCAN_END; p += 8) {
+    for (p = bw_scan_start; p + BW_DUMP_BYTES < bw_scan_end; p += 8) {
         if (!bw_mtd_candidate(p)) continue;
         /* Prefer index 0: that is the instance behind nand_info[0]. */
         if (!bw_mtd || *(volatile uint32_t *)(p + BW_MTD_INDEX) == 0)
@@ -838,7 +912,35 @@ static uintptr_t bw_eth_scan_hook_slot(void) {
     }
     return (uintptr_t)bw_eth->recv + BW_ETH_HOOK_FROM_RECV;
 }
-static uintptr_t bw_eth_hook_slot(void) { return bw_eth_scan_hook_slot(); }
+#ifdef BW_G7716
+/* G7716 U-Boot 2021.01 (2025-11-06) loads the RX handler from a global at
+ * [x25,#0x5f0]; x25 is set by an adrp in recv's prologue. Derive the slot from
+ * the live recv address instead of using a fixed image offset. Verified on
+ * hardware: recv=0xbf6db9e0 -> slot=0xbf76b5f0, value 0 before install. */
+static uintptr_t bw_eth_g7716_hook(uintptr_t recv) {
+    const uint32_t *p = (const uint32_t *)recv;
+    unsigned i;
+    for (i = 0; i < 0x20; i++) {
+        uint32_t insn = p[i];
+        if ((insn & 0x9F000000u) == 0x90000000u && (insn & 0x1Fu) == 25u) {
+            uint64_t immlo = (insn >> 29) & 3u;
+            uint64_t immhi = (insn >> 5) & 0x7FFFFu;
+            uint64_t imm = (immhi << 2) | immlo;
+            uintptr_t page = ((recv + (uintptr_t)i * 4u) & ~(uintptr_t)0xFFFu) +
+                             (uintptr_t)(imm << 12);
+            return page + 0x5F0u;
+        }
+    }
+    return 0;
+}
+#endif
+static uintptr_t bw_eth_hook_slot(void) {
+#ifdef BW_G7716
+    uintptr_t slot = bw_eth_g7716_hook((uintptr_t)bw_eth->recv);
+    if (slot) return slot;
+#endif
+    return bw_eth_scan_hook_slot();
+}
 static int bw_eth_init(void) {
     /* The vendor image exposes no eth_current symbol, so locate the unique
      * eth0 eth_device by name and require all four driver callbacks to point
@@ -846,7 +948,7 @@ static int bw_eth_init(void) {
      * preceding tftpboot), mac@0x14=00:29:47:00:00:32 (matches env ethaddr). */
     uintptr_t p;
     struct bw_ub_eth_dev *dev = 0;
-    for (p = BW_SCAN_START; p + 0x60u < BW_SCAN_END; p += 8) {
+    for (p = bw_scan_start; p + 0x60u < bw_scan_end; p += 8) {
         struct bw_ub_eth_dev *d = (struct bw_ub_eth_dev *)p;
         if (d->name[0] != 'e' || d->name[1] != 't' || d->name[2] != 'h' ||
             d->name[3] != '0' || d->name[4] != 0) continue;
@@ -1062,7 +1164,7 @@ int bw_vendor_probe(struct bw_platform *p) {
     bw_log_text("[bootweb] uboot reloc off=0x");
     bw_log_hex(bw_ub_delta, 8);
     bw_log_text(" addr=0x");
-    bw_log_hex(BW_UB_LINK_BASE + bw_ub_delta, 8);
+    bw_log_hex(bw_ub_base + bw_ub_delta, 8);
     bw_log_text("\r\n");
 
     /* Self-discovery route: the vendor image yields no symbol addresses, so
@@ -1081,6 +1183,12 @@ int bw_vendor_probe(struct bw_platform *p) {
     p->nand.is_bad = bw_f7005_is_bad;
     p->upload = bw_upload;
     p->upload_capacity = sizeof(bw_upload);
+    /* RAM trials: U-Boot `bootm 0x88000000` boots the uploaded FIT. The window
+     * is below this image and above the kernel's usual load address, so a
+     * normal boot can clear it and then load the stock kernel as usual. */
+    p->ramboot = (void *)(uintptr_t)BW_RAMBOOT_ADDR;
+    p->ramboot_capacity = BW_RAMBOOT_MAX;
+    bw_log_text("[bootweb] ramboot staging 0x88000000-0x8e000000\r\n");
 #if BW_VENDOR_WRITE_ENABLE
     p->nand.capabilities = BW_WRITE_CAPS;
     p->nand.erase = bw_f7005_erase_checked;
@@ -1104,8 +1212,11 @@ int bw_vendor_net(struct bw_platform *p) {
     return -1;
 #else
     uint32_t i;
+    extern int bw_attach_error;
     if (!p) return -1;
+    bw_attach_error = 0;
     if (bw_eth_init()) {
+        bw_attach_error = 5;
         bw_progress(p, "attach-rejected: eth0 ABI unavailable", 0, 0);
         return -1;
     }
@@ -1125,10 +1236,12 @@ int bw_vendor_net(struct bw_platform *p) {
     bw_eth_ops.random32 = bw_random32;
     bw_eth_ops.watchdog = 0;
     if (bw_lwip_bind(p, &bw_eth_ops)) {
+        bw_attach_error = 4;
         bw_progress(p, "attach-rejected: lwIP bind failed", 0, 0);
         return -1;
     }
     if (bw_eth_start(0)) {
+        bw_attach_error = 3;
         bw_progress(p, "attach-rejected: eth start failed", 0, 0);
         return -1;
     }

@@ -10,6 +10,7 @@ class SparseNand:
     def __init__(self, boot, *, capabilities=0xff, progress=None, layout="f7005"):
         if len(boot) != 0x200000:
             raise ValueError("simulated boot seed must be exactly 2 MiB")
+        self.layout = layout
         self.blocks = {off: bytearray(boot[off:off + ERASE_SIZE])
                        for off in range(0, len(boot), ERASE_SIZE)}
         self.bad, self.fail_erase, self.fail_write, self.fail_read = set(), set(), set(), set()
@@ -77,6 +78,10 @@ class SparseNand:
     def writable(self, off, size):
         if self.self_slot and self.self_slot[0] <= off and off + size <= self.self_slot[0] + self.self_slot[1]:
             return True
+        if self.layout == "g7716":
+            # Installer build: the stock partitions stay read-only; only the
+            # bootweb slot above may be rewritten.
+            return False
         return (0x700000 <= off and off + size <= 0x1700000 or
                 0x1700000 <= off and off + size <= FLASH_SIZE)
 

@@ -16,6 +16,10 @@ uintptr_t bw_entry_x18 = 1;
  * 1 = image not entered yet, 2 = already entered once since it was loaded;
  * U-Boot does not reload the image between the calls, so .data persists. */
 uintptr_t bw_entry_stage = 1;
+/* Set by vendor_ram.c when bw_vendor_net() fails: 5 = no eth0 ABI,
+ * 4 = lwIP bind failed, 3 = eth start failed. G7716 turns it into LED blinks
+ * because that board may have no serial console during bring-up. */
+int bw_attach_error;
 void *memcpy(void *dst,const void *src,size_t n) {unsigned char *d=dst;const unsigned char *s=src;while(n--)*d++=*s++;return dst;}
 void *memset(void *dst,int value,size_t n) {unsigned char *d=dst;while(n--)*d++=(unsigned char)value;return dst;}
 void *memmove(void *dst,const void *src,size_t n) {
@@ -50,7 +54,20 @@ int atoi(const char *s) {
  * The F7005 pin already reads as GPIO (11) in the vendor U-Boot, and the RMW
  * is a no-op there. The original value is always restored after sampling.
  * Iron law: never touch GPIO DIR/output registers (read-only input). */
-#ifdef BW_SG350H
+#ifdef BW_G7716
+/* Measured on a G7716V6 (2026-12-23): holding Reset pulls bank1 line9 low
+ * (0x10d10054 bit9 -> 0) and releasing restores 1. The ZTE G76xx/G7715 family
+ * (G7606V6, G7615AV5, G7615V2) uses the same pin; G7715V5's DTS simply omits
+ * its key. gpio1 line9 = GPIO25 -> pinctrl pin 66 = p5-0 (gpio-ranges:
+ * gpio1 lines 9..12 -> pins 66..69), whose 2-bit mux field is bank5
+ * (0x10e20014) bits[1:0], GPIO value 3 (the vendor Linux already leaves it at
+ * 3). */
+#define BW_RESET_PINMUX   0x10e20014u
+#define BW_RESET_MUX_MASK 0x00000003u  /* bits[1:0] = p4-6 */
+#define BW_RESET_MUX_GPIO 0x00000003u  /* GPIO function for p4-6 = 3 */
+#define BW_RESET_DATA     0x10d10054u
+#define BW_RESET_BIT      0x0200u      /* mask for gpio1 line 9 */
+#elif defined(BW_SG350H)
 /* SG350H: Reset = gpio0 line0.  gpio-ranges maps line0 to pinctrl pin p0-14,
  * not p0-0.  p0-14 mux is 0x10e20000 bits[30:29], GPIO value 1; the vendor
  * U-Boot leaves it in function 0, so the data bit floats low until the mux
@@ -75,16 +92,35 @@ int atoi(const char *s) {
 #define BW_GATE_WAIT_MS   3000u
 
 /* Polled UART output for the Reset gate. Same ZTE variant map as
- * vendor_ram.c (DR=0x04); a short busy gap keeps the 16-deep TX FIFO safe
- * without needing the FR register. Everything here runs before any U-Boot
- * ABI call, so it stays self-contained. */
+ * vendor_ram.c (DR=0x04) and no FR access: its bit layout on this UART
+ * variant is unverified.
+ * A fixed nop gap is NOT a safe throttle. 200k nops is ~0.2 ms while one
+ * 115200 character needs 87 us, so bytes enter the TX FIFO ~4x faster than
+ * the wire drains it. Measured on G7716V6 (2026-12-23): the FIFO wedges, the
+ * gate's own lines come out truncated, and U-Boot blocks forever in its first
+ * printf after the image returns, so the board never reaches the stock boot.
+ * Pace every byte on the generic timer instead, one character time plus
+ * margin. */
 #define BW_GATE_UART_BASE 0x10d0d000u
 #define BW_GATE_UART_DR   0x04u
+#define BW_GATE_CHAR_US   110u
 static void bw_gate_putc(char c) {
     volatile uint32_t *dr = (volatile uint32_t *)(BW_GATE_UART_BASE + BW_GATE_UART_DR);
-    uint32_t gap = 200000u;
+    uint64_t frq, t0, wait;
     *dr = (uint32_t)(unsigned char)c;
-    while (gap--) __asm__ volatile("nop");
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    if (frq < 1000000u) {       /* no usable counter: keep the old long gap */
+        uint32_t gap = 400000u;
+        while (gap--) __asm__ volatile("nop");
+        return;
+    }
+    wait = (frq / 1000000u) * BW_GATE_CHAR_US;
+    __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t0));
+    for (;;) {
+        uint64_t now;
+        __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
+        if (now - t0 >= wait) break;
+    }
 }
 static void bw_gate_puts(const char *s) { while (*s) bw_gate_putc(*s++); }
 
@@ -118,9 +154,59 @@ static int bw_reset_pressed(void *context) {
  * external gpy211c PHY LED0 on mdio1 (PHY 7, register 0x1b), driven
  * directly so it blinks with the GPIO lamps and stays on in serve mode.
  *
+ * G7716V6: LAN1..LAN4 are gpio4 line2..line5 (active-low), all four muxed to
+ * GPIO by the vendor; they are the press-window cue and stay on in serve mode.
+ *
  * GPIO registers are 16-bit (the driver uses readw/writew).  A normal-boot
  * exit restores the original data and DIR; serve keeps the lamps claimed. */
-#ifdef BW_SG350H
+#ifdef BW_G7716
+/* G7716V6, measured 2026-12-23 on the panel: LAN1..LAN4 are gpio4 line2..line5
+ * (pinctrl pins 62..65), active-low, same layout as F7005MV3. Driving all four
+ * CLEAR bits lit every lamp at once. The vendor already leaves the four mux
+ * fields at GPIO and DIR as outputs, but the mux/DIR/data are still saved and
+ * restored so a normal boot leaves the lamps exactly as the bootloader had
+ * them. */
+#define BW_G7716_LED_BANK    0x10d10100u
+#define BW_G7716_LED_SET     (BW_G7716_LED_BANK + 0x18u)
+#define BW_G7716_LED_CLEAR   (BW_G7716_LED_BANK + 0x1cu)
+#define BW_G7716_LED_BITS    0x003cu        /* gpio4 line2..5 = LAN1..LAN4 */
+#define BW_G7716_LED_MUX     0x10e20010u
+#define BW_G7716_LED_MUX_MASK 0x00000f00u   /* pinctrl pins 62..65 */
+#define BW_G7716_LED_MUX_GPIO 0x00000f00u   /* GPIO function = 1 */
+static uint32_t bw_g7716_led_mux_orig;
+static uint16_t bw_g7716_led_dir_orig;
+static uint16_t bw_g7716_led_data_orig;
+static int bw_led_ready;
+static void bw_led_apply(int on) {
+    volatile uint16_t *set = (volatile uint16_t *)BW_G7716_LED_SET;
+    volatile uint16_t *clr = (volatile uint16_t *)BW_G7716_LED_CLEAR;
+    if (on) *clr = BW_G7716_LED_BITS; else *set = BW_G7716_LED_BITS;
+}
+static int bw_led_init(void) {
+    volatile uint32_t *mux = (volatile uint32_t *)BW_G7716_LED_MUX;
+    volatile uint16_t *dir = (volatile uint16_t *)BW_G7716_LED_BANK;
+    uint32_t orig;
+    if (bw_led_ready) return 1;
+    orig = *mux;
+    *mux = (orig & ~BW_G7716_LED_MUX_MASK) | BW_G7716_LED_MUX_GPIO;
+    if ((*mux & BW_G7716_LED_MUX_MASK) != BW_G7716_LED_MUX_GPIO) { *mux = orig; return 0; }
+    bw_g7716_led_mux_orig = orig;
+    bw_g7716_led_dir_orig = *dir;
+    bw_g7716_led_data_orig = *(volatile uint16_t *)(BW_G7716_LED_BANK + 0x14u);
+    *(volatile uint16_t *)BW_G7716_LED_SET = BW_G7716_LED_BITS; /* unlit */
+    *dir = (uint16_t)(bw_g7716_led_dir_orig | BW_G7716_LED_BITS);
+    bw_led_ready = 1;
+    return 1;
+}
+static void bw_led_restore(void) {
+    if (!bw_led_ready) return;
+    *(volatile uint16_t *)(BW_G7716_LED_BANK + 0x14u) = bw_g7716_led_data_orig;
+    *(volatile uint16_t *)BW_G7716_LED_BANK = bw_g7716_led_dir_orig;
+    *(volatile uint32_t *)BW_G7716_LED_MUX = bw_g7716_led_mux_orig;
+    bw_led_ready = 0;
+}
+static void bw_led_phy_init(void) { }
+#elif defined(BW_SG350H)
 #define BW_SG_LED_BANK   0x10d10100u
 #define BW_SG_LED_BITS   0x0038u       /* gpio4 line3/4/5 = LAN2/3/4 */
 #define BW_SG_LED_MUX    0x10e20010u
@@ -285,7 +371,24 @@ static void bw_led_delay_ms(unsigned ms) {
     uint64_t t0 = bw_gate_milliseconds(0);
     while (bw_gate_milliseconds(0) - t0 < ms) { }
 }
-/* Three short blinks, then steady on: unambiguous "service is up". */
+/* G7716 bring-up aid: repeat N blinks with a 1.2 s gap until power-off, so a
+ * board without a serial console can report which attach stage failed. */
+#ifdef BW_G7716
+static void bw_led_code(int n) {
+    int i;
+    if (!bw_led_ready || n <= 0) return;
+    for (;;) {
+        for (i = 0; i < n; i++) {
+            bw_led_apply(1); bw_led_delay_ms(150);
+            bw_led_apply(0); bw_led_delay_ms(150);
+        }
+        bw_led_delay_ms(1200);
+    }
+}
+#endif
+/* Three short blinks, then steady on: unambiguous "service is up". The delay
+ * reads cntfrq/cntvct directly, so it works on the `serve` path too, where the
+ * Reset gate never ran. */
 static void bw_led_service_ready(void) {
     int i;
     if (!bw_led_ready) return;
@@ -333,9 +436,11 @@ static int bw_reset_gate(void) {
     {
         uint64_t start = bw_gate_milliseconds(0);
         uint64_t elapsed;
-        int last_step = -1;
         int led = -1;
-        bw_gate_puts("\r\n[bootweb] hold Reset for 3s to enter service; waiting 3s: ");
+        /* One line only: every extra byte is a chance to overrun the shallow
+         * vendor TX FIFO before the gate has even sampled the key. The lamps
+         * carry the window cue, the console does not need progress dots. */
+        bw_gate_puts("\r\n[bootweb] hold Reset for 3s to enter service\r\n");
         while (!bw_reset_pressed(0)) {
             elapsed = bw_gate_milliseconds(0) - start;
             if (elapsed >= BW_GATE_WAIT_MS) break;
@@ -344,10 +449,6 @@ static int bw_reset_gate(void) {
             if (bw_led_ready) {
                 int on = ((elapsed / 250u) & 1u) == 0;
                 if (on != led) { led = on; bw_led_apply(on); }
-            }
-            if ((int)(elapsed / 500u) != last_step) {
-                last_step = (int)(elapsed / 500u);
-                bw_gate_putc('#');
             }
             bw_gate_poll(0);
         }
@@ -360,10 +461,13 @@ static int bw_reset_gate(void) {
     bw_gate_puts(rc == 1 ? "[bootweb] gate: service mode\r\n"
                          : "[bootweb] gate: normal boot\r\n");
     if (rc != 1) {              /* normal boot: leave the lamps as we found them */
+        bw_gate_puts("[bootweb] restoring lamps\r\n");
         bw_led_off();
         bw_led_restore();
+        bw_gate_puts("[bootweb] lamps restored\r\n");
     }
     *pinmux = orig;             /* restore the Reset pin mux after sampling */
+    bw_gate_puts("[bootweb] reset mux restored\r\n");
     return rc == 1 ? 1 : 0;     /* 1 = held 3s, else normal boot */
 }
 
@@ -373,6 +477,17 @@ static int bw_reset_gate(void) {
  * that path never reaches zxboot, so the handoff is replayed here. Values
  * measured from the vendor do_zxboot at 0x624ec..0x62520. The USB block is
  * only written when TOPCRM already gates it on (0x10e1003c & 0x70). */
+static void bw_ramboot_clear(void) {
+    /* A warm reboot keeps DRAM contents. Clearing the FIT magic here makes the
+     * boot command's `bootm 0x88000000` fail so the stock boot path runs. */
+    *(volatile uint32_t *)(uintptr_t)BW_RAMBOOT_ADDR = 0;
+}
+#ifdef BW_G7716
+/* The zxboot register handoff was measured on F7005MV3 only. G7716V6 runs
+ * `... ; zxboot` as its fallback, so bootweb never needs to replay it; doing
+ * nothing is safer than copying registers that may differ on this unit. */
+static void bw_boot_handoff(void) { }
+#else
 static void bw_boot_handoff(void) {
     *(volatile uint32_t *)0x10e00078u = 0x00200020u;
     *(volatile uint32_t *)0x10e0007cu = 0x00200020u;
@@ -381,14 +496,33 @@ static void bw_boot_handoff(void) {
         *(volatile uint32_t *)0x15000020u = 0x20022002u;
     }
 }
+#endif
 
+static int bw_entry_body(int argc,char *const argv[]);
 int bootweb_entry(int argc,char *const argv[]) {
+    int rc;
+    /* Only the first entry of a bootm captures the caller's x18: the second
+     * entry (BOOTM_STATE_OS_GO) arrives after U-Boot's own code has already
+     * run, and on G7716V6 that value is no longer gd. */
+    if (bw_entry_stage == 1)
+        __asm__ volatile("str x18, %0" :: "m"(bw_entry_x18) : "memory");
+    rc = bw_entry_body(argc,argv);
+    /* U-Boot keeps gd in x18 and is built with -ffixed-x18. Measured on a
+     * G7716V6 (2026-12-23): an interrupt taken while the Reset gate holds the
+     * CPU for up to 3 s lands in code that does not honour that reservation
+     * and clobbers x18. U-Boot then dereferences the garbage as gd and hangs
+     * with a dead console and no network, i.e. the board never reaches the
+     * stock boot. Hand the captured value back on every return. */
+    __asm__ volatile("ldr x18, %0" :: "m"(bw_entry_x18) : "memory");
+    return rc;
+}
+
+static int bw_entry_body(int argc,char *const argv[]) {
     struct bw_platform p;unsigned char *b;int gate,force,i;
-    /* U-Boot enters here with x18 = gd. This image is built without a reserved
-     * x18, so capture it before any compiled body (including the BSS wipe) can
-     * reuse the register; vendor_ram.c restores it around every call back into
-     * the resident U-Boot code. */
-    __asm__ volatile("str x18, %0" :: "m"(bw_entry_x18) : "memory");
+    /* U-Boot enters here with x18 = gd; bootweb_entry has already captured it
+     * before any compiled body (including the BSS wipe) can reuse the register;
+     * vendor_ram.c restores it around every call back into the resident U-Boot
+     * code. */
     /* Called by a VERIFIED command ABI, retaining the caller's SP/x18.
      * 0x93000000 is the measured F7005 DRAM placement. */
     for(b=__bss_start;b<__bss_end;b++)*b=0;memset(&p,0,sizeof(p));
@@ -417,17 +551,38 @@ int bootweb_entry(int argc,char *const argv[]) {
         bw_led_phy_init();            /* LAN1 is only claimed once in service */
         bw_led_service_ready();       /* 3 short blinks, then steady on */
     }
+#ifdef BW_G7716
+    /* The Reset key and the LAN4 window lamp are measured; only the zxboot
+     * register handoff is not. A boot without the key returns to U-Boot
+     * before touching NAND, the network stack or any board register. */
+    if(!gate) { bw_ramboot_clear(); bw_gate_puts("[bootweb] normal boot: returning\r\n"); return 0; }
+#endif
     if(bw_vendor_probe(&p)) {
-        if(!gate) { bw_led_off(); bw_led_restore(); bw_boot_handoff(); }
+#ifdef BW_G7716
+        if(gate) bw_led_code(10);     /* U-Boot RAM/NAND structures not found */
+#endif
+        if(!gate) { bw_ramboot_clear(); bw_led_off(); bw_led_restore(); bw_boot_handoff(); }
         return gate?1:0;
     }
     if(!gate) {
+        bw_ramboot_clear();
         bw_led_off(); bw_led_restore();
         bw_boot_handoff();
         return 0;
     }
+#ifdef BW_G7716
+    /* Only steady-on means "service ready". A failure keeps blinking its stage
+     * code instead of pretending the page is reachable. */
+    if(bw_vendor_net(&p)) {
+        bw_led_code(bw_attach_error ? bw_attach_error : 9);
+        return 1;
+    }
+    /* No ready blink here: the gate above already showed it. */
+    return bw_serve(&p);
+#else
     if(bw_vendor_net(&p))return 1;
     return bw_serve(&p);
+#endif
 }
 /* uImage entry point. `bootm` starts a standalone image with the two-argument
  * application ABI (argc in w0, argv in x1) and the linker places this section

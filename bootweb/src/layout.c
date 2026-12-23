@@ -18,6 +18,12 @@ static const char *const f7005_devices[] = {"zte,f7005mv3", 0};
 static const char *const sg350h_devices[] = {
     "star,sg350h", "zte,sg351-sg350-v1.1", "zte,zxslc-sg351-sg350-v1_1", 0
 };
+/* G7716V6 keeps the stock 14-partition table untouched. wlan (QCN9224
+ * caldata), usercfg and parameter tags carry per-unit calibration, so the
+ * installer never writes firmware at all: write_floor stays at kernel1 and
+ * both root and kernel capacities are 0, which makes every package target
+ * invalid. bootweb lives in the empty tail of "others" exactly as on F7005. */
+static const char *const g7716_devices[] = {"zte,g7716v6", 0};
 static const struct bw_layout_info table[BW_LAYOUT_COUNT] = {
     {BW_LAYOUT_F7005, 0x0u, 0x20000u, BW_BASE_F7005,
      0u, 0x700000u, 0x1700000u, 0xe900000u, 0, 0,
@@ -35,6 +41,14 @@ static const struct bw_layout_info table[BW_LAYOUT_COUNT] = {
      BW_UPDATE_INITRAMFS_STAGE, BW_PKG_INITRAMFS_SLOT,
      0x180000u, 0x80000u, 0u,
      0x92FFFFC0u, 0x93000000u, 32u * 1024u * 1024u},
+    {BW_LAYOUT_G7716, 0x0u, 0x20000u, BW_BASE_G7716,
+     0u, 0x1700000u, 0u, 0u, 0, 0,
+     BW_BOARD_G7716, "G7716V6", BW_FDT_G7716, "",
+     g7716_devices,
+     0u, 0u, 0u,
+     BW_UPDATE_SELF_ONLY, BW_PKG_SYSUPGRADE_UBI,
+     0x280000u, 0x20000u, 0u,
+     0x93000000u, 0x93000000u, BW_MAX_UPLOAD},
 };
 const struct bw_layout_info *bw_layout_info(uint32_t layout) {
     return layout < BW_LAYOUT_COUNT ? &table[layout] : 0;

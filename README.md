@@ -23,7 +23,7 @@ flash-script/       bootstrap / TTL 兜底脚本
   bootweb_menu.py   一次性 bootstrap 菜单（多机型；telnet/SSH）
   bootweb_env.py    U-Boot env 读写工具（--board）
   bootweb_mtdrw.py  telnet/SSH + mtdrw 底层工具（bootstrap / 兜底）
-  boards.py         机型表（F7005MV3 / SG350H，新增机型只改这里）
+  boards.py         机型表（F7005MV3 / SG350H / G7716V6，新增机型只改这里）
   zteonu.py  开启/固化 telnet（设备未开启 telnet 时用）
   aes_ecb.py        纯 Python AES-ECB，供 zteonu.py 使用
   tftp_server.py    极简 TFTP 服务端（U-Boot tftpboot 用）
@@ -47,7 +47,7 @@ mtdrw/              板上使用的 mtdrw 二进制及说明
 
 `bootweb.bin` 与 `sysupgrade.bin` 现在可以共用同一份标准 `sysupgrade.bin`：bootweb 遇到裸 squashfs root 会现场生成 `rootfs.ubi`，遇到预构建 UBI 则原样写入。Linux 侧 `sysupgrade` 继续使用同一份包。
 
-> `out/bootweb-f7005.img` 与 `out/bootweb-f7005-ubi.img` 当前是字节相同的副本（sha256 均为 `1b1f4005…bba12684`）；`-ubi` 只是便于 bootstrap 引用，不代表额外功能。页面“设备信息”里的“版本”字段显示 bootweb 版本（当前 `2026.12.23-6`）。从 `2026.12.22` 起 bootweb 可在网页里更新自己：只接受同型号的 bootweb `.img`，擦写自己的 256 KiB 槽并回读校验，不需要重新拆机或连 telnet；`2026.12.22-2` 增加 `GET /api/bootweb`，写入前可先下载当前槽位作回滚副本（尾部擦除态自动裁掉）。`2026.12.23-6` 修复了镜像漏编设备指纹导致“能启动但 192.168.9.1 无响应”的问题：构建时必须传 `--f7005-base`，否则 `bw_serve` 会在监听前 fail closed；同版重排网页：设备信息常显、固件更新与 bootweb 维护分标签页、日志折叠且失败自动展开；并修复了评审发现的三个问题：线性分区（kernel）擦除失败改为中止而不再跳块移位、状态接口对镜像名做 JSON 转义、固件上传时清掉已暂存的 bootweb 镜像。
+> `out/bootweb-f7005.img` 与 `out/bootweb-f7005-ubi.img` 当前是字节相同的副本（sha256 均为 `1b1f4005…bba12684`）；`-ubi` 只是便于 bootstrap 引用，不代表额外功能。页面“设备信息”里的“版本”字段显示 bootweb 版本（当前 `2026.12.23-6`）。从 `2026.12.22` 起 bootweb 可在网页里更新自己：只接受同型号的 bootweb `.img`，擦写自己的 256 KiB 槽并回读校验，不需要重新拆机或连 telnet；`2026.12.22-2` 增加 `GET /api/bootweb`，写入前可先下载当前槽位作回滚副本（尾部擦除态自动裁掉）。`2026.12.23-6` 修复了镜像漏编设备指纹导致“能启动但 192.168.9.1 无响应”的问题：构建时必须传 `--f7005-base`，否则 `bw_serve` 会在监听前 fail closed；同版重排网页：设备信息常显、固件更新与 bootweb 维护分标签页、日志折叠且失败自动展开；并修复了评审发现的三个问题：线性分区（kernel）擦除失败改为中止而不再跳块移位、状态接口对镜像名做 JSON 转义、固件上传时清掉已暂存的 bootweb 镜像。`2026.12.24-2` 增加“内存启动”：上传 initramfs.itb 到 RAM `0x88000000`（上限 96 MiB），由 bootcmd 的 `bootm 0x88000000` 启动，全程不写 NAND；bootweb 正常退出时会清掉 FIT 头，避免热重启残留的旧镜像被误启动。
 
 ## 开启 telnet（设备未开启时）
 
@@ -214,6 +214,7 @@ python3 bootweb_menu.py   # 先选机型，再选原厂 telnet / OpenWrt SSH
 | 机型 | bootweb 位置 | 安装通道 | env 写入 |
 | --- | --- | --- | --- |
 | F7005MV3 | `others` 尾部 `0x4C0000` | 原厂 telnet / OpenWrt SSH；有 `whole flash` 按绝对偏移，5 分区走 kexec | Linux 写 env 块 |
+| G7716V6 | `others` 尾部 `0x4C0000` | 原厂 telnet；有 `whole flash` 按绝对偏移（只装 bootweb，不刷固件） | Linux 写 env 块（`0x280000`，与 F7005 同格式） |
 | SG350H | `others` 尾部 `0x47C0000`（分区内 `0x5C0000`） | 原厂 telnet / OpenWrt SSH；`others` 只读，kexec 能加载但跳不过去，bootweb 走 U-Boot TFTP | U-Boot 控制台 `setenv`/`saveenv` |
 
 启动先选机型，再选 `[1] 原厂 telnet` 或 `[2] OpenWrt SSH`，第 1 步自动检测：
@@ -225,9 +226,9 @@ python3 bootweb_menu.py   # 先选机型，再选原厂 telnet / OpenWrt SSH
 | 步骤 | 内容 | 说明 |
 | --- | --- | --- |
 | 1 | 自检 / 巡检 | 检查本地镜像、`/proc/mtd`、机型是否匹配、bootweb 区、U-Boot 指纹 |
-| 2 | 备份 env / 指纹 | F7005 备份 env 二进制块；SG350H 备份 `printenv` 文本；计算 u-boot 指纹；选择 `1`（已有全片备份）或 `2`（接受风险） |
-| 3 | 写 bootweb | F7005：6 分区擦 `0x4C0000` 起 256 KiB，5 分区走 kexec；SG350H：不写，拦截并提示 U-Boot TFTP（`0x47C0000`，kexec 不可用）；均回读校验 |
-| 4 | 写 env 引导参数 | F7005 写 `bootcmd`/`bootweb`；SG350H 生成 `bootweb`/`bootkernel`/`bootcmd`/`saveenv` 命令 |
+| 2 | 备份 env / 指纹 | F7005/G7716 备份 env 二进制块；SG350H 备份 `printenv` 文本；计算 u-boot 指纹；选择 `1`（已有全片备份）或 `2`（接受风险） |
+| 3 | 写 bootweb | F7005/G7716：擦 `0x4C0000` 起 256 KiB（F7005 5 分区走 kexec）；SG350H：不写，拦截并提示 U-Boot TFTP（`0x47C0000`，kexec 不可用）；均回读校验 |
+| 4 | 写 env 引导参数 | F7005/G7716 写 `bootcmd`/`bootweb`（G7716 的最小行带 `zxboot` 兜底）；SG350H 生成 `bootweb`/`bootkernel`/`bootcmd`/`saveenv` 命令 |
 | 5 | 重启进 bootweb | 设备重启、LAN 灯亮起时按住 Reset 3-4 秒；电脑设 `192.168.9.2/24`，等待 `192.168.9.1:80` |
 
 注意事项：
@@ -235,6 +236,7 @@ python3 bootweb_menu.py   # 先选机型，再选原厂 telnet / OpenWrt SSH
 - bootweb 镜像绑定本机 U-Boot 指纹（flash `0x0..0x20000` 的 SHA256）；不一致时第 1 步报 `MISMATCH`，需按本机指纹重新编译。
 - F7005 的 OpenWrt 6 分区需要 `whole flash`（`0x10000000`）MTD 节点可写；5 分区改用 `kexec` 诊断内核路径（见 `flash-script/kexec-kit/README.md`）。
 - SG350H 原厂默认关闭 telnet，先在 Web 后台启用（参考 [docs/SG350H-开启telnet.md](file:///home/doctor/code/zte133-flash/docs/SG350H-开启telnet.md)）；脚本用 `admin` 登录后自动 `su root`。`others` 只读，kexec 在本 SoC 上能加载但 `-e` 跳不过去（BL31 PSCI `CPU_OFF`），必须用 U-Boot 控制台 + TFTP。
+- G7716V6 的 Reset 键已实测为 `gpio1 line9`（低有效，按住拉低、松开恢复），bootweb 用它进入页面；若后续换硬件版本导致按键失效，在 `bootweb/adapter/entry.c` 修正 `BW_RESET_PINMUX/BW_RESET_DATA/BW_RESET_BIT`。G7716 目前只装 bootweb，不改原厂分区，也不提供整机固件刷写。
 - bootstrap 的 `bootcmd` 末尾统一保留 `zxboot`，bootweb/kernel 启动失败时仍可回原厂。
 - 第 5 步检测 `192.168.9.1:80` 需要本机同时有 `192.168.9.x` 地址；没有则设好 IP 后用浏览器打开 `http://192.168.9.1` 验证。
 - OpenWrt SSH 认证优先密钥（`ssh-copy-id root@192.168.1.1`）；没有密钥时菜单会交互提示密码（`sshpass` 或 OpenSSH askpass），也支持 `export F7005_SSH_PASS=...`，不会把密码写进脚本。

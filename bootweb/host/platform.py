@@ -19,4 +19,5 @@ class Platform(C.Structure):
                 ("accept", ACCEPT), ("recv", RECV), ("send", SEND), ("close", CLOSE),
                 ("poll", POLL), ("milliseconds", NOW), ("reboot", INIT),
                 ("self_offset", C.c_uint32), ("self_size", C.c_uint32),
-                ("self_erase", ERASE), ("self_write", WRITE), ("stop_requested", INIT)]
+                ("self_erase", ERASE), ("self_write", WRITE), ("stop_requested", INIT),
+                ("ramboot", C.c_void_p), ("ramboot_capacity", C.c_size_t)]

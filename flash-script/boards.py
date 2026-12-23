@@ -109,8 +109,10 @@ F7005MV3 = Board(
         "8b8a9c40d6a3834b01900cb551d4c5194e27b226f6a9fb6ed9dee474ae7b4940",  # N22
     ),
     bootcmd=("nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000; "
+             "bootm 0x88000000; "
              "nand read 0x88000000 0x700000 0x1000000; bootm 0x88000000"),
-    bootweb_var="nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000 serve",
+    bootweb_var=("nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000 serve; "
+                 "bootm 0x88000000"),
     write_mode="whole",
     env_mode="linux",
     kexec_image="Image-diag",
@@ -139,8 +141,9 @@ SG350H = Board(
         "2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39",
     ),
     bootcmd=("nand read 0x92FFFFC0 0x47C0000 0x40000; bootm 0x92FFFFC0; "
-             "run bootkernel; zxboot"),
-    bootweb_var="nand read 0x92FFFFC0 0x47C0000 0x40000; bootm 0x92FFFFC0 serve",
+             "bootm 0x88000000; run bootkernel; zxboot"),
+    bootweb_var=("nand read 0x92FFFFC0 0x47C0000 0x40000; bootm 0x92FFFFC0 serve; "
+                 "bootm 0x88000000"),
     bootkernel_var=("nand read 0x90000000 0x2200000 0x2000000; "
                     "bootm 0x90000000; bootm 0x900001E0"),
     telnet_user="admin",
@@ -158,7 +161,35 @@ SG350H = Board(
                 "电脑设为 192.168.9.2/24，打开 http://192.168.9.1"),
 )
 
-BOARDS = {b.key: b for b in (F7005MV3, SG350H)}
+G7716V6 = Board(
+    key="g7716v6",
+    name="G7716V6",
+    bootweb_off=0x4C0000,
+    bootweb_len=0x40000,
+    bootweb_part="others",
+    part_offset=0x300000,
+    part_size=0x200000,
+    env_off=0x280000,
+    env_size=0x20000,
+    fp_off=0x0,
+    fp_size=0x20000,
+    image_globs=("bootweb-g7716.img", "bootweb-g7716*.img"),
+    bases=(
+        "ea4074838e79964e7e835bfefe48ada9599bb2d028f38faef33de3cf2e7708c7",
+    ),
+    # 最小 bootstrap：只挂 bootweb，失败直接回原厂 zxboot；不改 kernel 加载行。
+    # bootm 0x88000000 是内存启动槽，bootweb 没上传 ITB 时会清掉 FIT 头后自然失败。
+    bootcmd=("mtd read spi-nand0 0x93000000 0x4c0000 0x40000; "
+             "bootm 0x93000000; bootm 0x88000000; zxboot"),
+    bootweb_var=("mtd read spi-nand0 0x93000000 0x4c0000 0x40000; "
+                 "bootm 0x93000000 serve; bootm 0x88000000"),
+    write_mode="whole",
+    env_mode="linux",
+    reset_help=("设备重启时按住 Reset 3-4 秒，灯常亮后松开；"
+                "电脑设为 192.168.9.2/24，打开 http://192.168.9.1"),
+)
+
+BOARDS = {b.key: b for b in (F7005MV3, SG350H, G7716V6)}
 
 ALIASES = {
     "f7005": "f7005mv3",
@@ -168,12 +199,16 @@ ALIASES = {
     "sg351": "sg350h",
     "sg350": "sg350h",
     "star_sg350h": "sg350h",
+    "g7716": "g7716v6",
+    "g7716v6": "g7716v6",
+    "zte_g7716v6": "g7716v6",
 }
 
 # /proc/mtd label 特征：用于未显式指定机型时自动判断。
 DETECT = {
     "sg350h": ("boot", "kernel1", "ubiconcat0", "GN25L95_datas"),
     "f7005mv3": ("u-boot", "others", "kernel"),
+    "g7716v6": ("u-boot", "others", "kernel1", "rootfs1"),
 }
 
 
@@ -189,7 +224,10 @@ def resolve(name: str | None, default: "Board" = F7005MV3) -> "Board":
 def detect(labels) -> "Board":
     """按 /proc/mtd label 猜测机型。"""
     have = set(labels)
-    # SG350H 用 kernel1 和 8 个典型节点，优先匹配，避免和 F7005 的 kernel 混淆。
+    # G7716 与 SG350H 都有 kernel1+others；G7716 另有 u-boot/rootfs1，优先匹配。
+    if {"u-boot", "others", "kernel1", "rootfs1"} <= have:
+        return G7716V6
+    # SG350H 用 kernel1 和 8 个典型节点，其次匹配，避免和 F7005 的 kernel 混淆。
     if {"kernel1", "others"} <= have:
         return SG350H
     if {"u-boot", "others"} <= have:

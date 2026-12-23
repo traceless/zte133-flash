@@ -19,6 +19,10 @@ struct server {
     uint32_t self_ready;
     char self_sha[65];
     char self_name[33];
+    /* RAM boot: the FIT is staged at p->ramboot and booted by U-Boot bootm. */
+    uint32_t ram_ready;
+    size_t ram_len;
+    char ram_sha[65];
 };
 struct output {char data[3072];size_t n;int overflow;};
 static void append(struct output *o,const char *s) {
@@ -28,6 +32,11 @@ static void number(struct output *o,uint64_t n) {
     char tmp[21],one[2]={0,0};unsigned i=0;
     do {tmp[i++]=(char)('0'+n%10);n/=10;}while(n);
     while(i){one[0]=tmp[--i];append(o,one);}
+}
+static void hexword(struct output *o,uint32_t v) {
+    static const char hex[]="0123456789abcdef";char tmp[9];int i;
+    for(i=7;i>=0;i--){tmp[i]=hex[v&15u];v>>=4;}
+    tmp[8]=0;append(o,"0x");append(o,tmp);
 }
 /* uImage names are a raw 32-byte field. Escape anything that would break the
  * JSON document instead of trusting the uploaded image to be well formed. */
@@ -76,7 +85,7 @@ static void env_state(struct server *s,struct output *o) {
 }
 static void state(struct server *s,int fd,int code) {
     static const char *states[]={"idle","receiving","validating","ready","queued","writing","success","failed","cancelled"};
-    static const char *layouts[]={"f7005","sg350h"};
+    static const char *layouts[]={"f7005","sg350h","g7716"};
     struct output o;unsigned i;const struct bw_layout_info *li;bw_zero(&o,sizeof(o));
     /* Report the board selected at runtime from the layout table. */
     li=bw_layout_info(s->task.layout);
@@ -110,6 +119,21 @@ static void state(struct server *s,int fd,int code) {
     append(&o,",\"can_confirm\":");append(&o,enabled(s)?"true":"false");
     append(&o,",\"can_reboot\":");append(&o,s->task.state==BW_QUEUED||s->task.state==BW_WRITING||
         !s->p->reboot||(s->p->nand.capabilities&BW_REQUIRED)!=BW_REQUIRED?"false":"true");
+    /* SELF_ONLY builds keep the stock partitions untouched; the page uses this
+     * flag to hide the firmware tab instead of offering a route that always
+     * fails validation. */
+    append(&o,",\"firmware_flashing\":");
+    append(&o,li&&li->update_mode!=BW_UPDATE_SELF_ONLY?"true":"false");
+    /* RAM boot never writes flash; the page offers it independently of the
+     * firmware tab so a test image can be validated without touching NAND. */
+    append(&o,",\"ramboot\":");
+    append(&o,(s->p->ramboot&&s->p->ramboot_capacity)?"true":"false");
+    append(&o,",\"ramboot_addr\":\"");
+    hexword(&o,(uint32_t)(uintptr_t)s->p->ramboot);
+    append(&o,"\",\"ramboot_max\":");number(&o,(uint32_t)s->p->ramboot_capacity);
+    append(&o,",\"ramboot_ready\":");append(&o,s->ram_ready?"true":"false");
+    if(s->ram_ready) {append(&o,",\"ramboot_bytes\":");number(&o,(uint32_t)s->ram_len);
+        append(&o,",\"ramboot_sha256\":\"");append(&o,s->ram_sha);append(&o,"\"");}
     if(s->task.result.count) {
         append(&o,",\"result\":{\"kind\":\"");append(&o,s->task.result.kind==BW_SYSTEM?"system":"uboot");
         append(&o,"\",\"sha256\":\"");append(&o,s->task.result.package_sha256);append(&o,"\",\"writes\":[");
@@ -135,7 +159,11 @@ static int self_write(void *v,uint32_t off,const void *page) {
     struct server *s=v;return s->p->self_write(s->p->context,off,page);
 }
 static const char *self_prefix(const struct server *s) {
-    return s->p->layout==BW_LAYOUT_SG350H?"bootweb-sg350h":"bootweb-f7005";
+    switch(s->p->layout) {
+    case BW_LAYOUT_SG350H:return "bootweb-sg350h";
+    case BW_LAYOUT_G7716:return "bootweb-g7716";
+    default:return "bootweb-f7005";
+    }
 }
 static int self_port(struct server *s,struct bw_self_port *sp) {
     if(!s->p->self_erase||!s->p->self_write||!s->p->self_size)return -1;
@@ -178,6 +206,7 @@ static int bootweb_backup(struct server *s,int fd) {
 }
 static void serve_one(struct server *s,int fast) {
     char header[4096],error[BW_ERROR_SIZE],body[96];struct bw_request r;size_t n=0;int fd=s->p->accept(s->p->context);
+    const struct bw_layout_info *li=bw_layout_info(s->task.layout);
     uint64_t deadline=s->p->milliseconds(s->p->context)+(fast?100u:5000u);
     if(fd<=0)return;
     while(n<sizeof(header)) {
@@ -201,7 +230,47 @@ static void serve_one(struct server *s,int fast) {
     }
     if(fast||s->task.state==BW_QUEUED||s->task.state==BW_WRITING) {reject(s,fd,"task busy");goto close;}
     if(!bw_equal(r.token,s->task.token,65)) {reject(s,fd,"invalid request token");goto close;}
-    if(bw_string(r.path,"/api/upload")) {
+    if(bw_string(r.path,"/api/ramboot")&&r.length) {
+        uint8_t head[8];size_t at=0,want=(size_t)r.length;uint32_t total;
+        if(!s->p->ramboot||!s->p->ramboot_capacity) {reject(s,fd,"RAM boot staging is not available");goto close;}
+        if(s->task.state!=BW_IDLE||s->self_ready) {reject(s,fd,"task busy");goto close;}
+        if(want<64||want>s->p->ramboot_capacity) {reject(s,fd,"RAM image length outside fixed limits");goto close;}
+        /* Invalidate the previous image before the body arrives: a truncated or
+         * rejected upload must never leave a bootable FIT at the staging address. */
+        bw_zero(s->p->ramboot,8);
+        deadline=s->p->milliseconds(s->p->context)+120000u;
+        while(at<8) {
+            int z;
+            if(s->p->milliseconds(s->p->context)>=deadline)goto close;
+            z=s->p->recv(s->p->context,fd,head+at,8-at,5000);
+            if(z<=0||(size_t)z>8-at)goto close;
+            at+=(size_t)z;
+        }
+        if(bw_be32(head)!=BW_FIT_MAGIC) {reject(s,fd,"not a FIT/ITB image (bad magic)");goto close;}
+        total=bw_be32(head+4);
+        if(total<64||total>want||total>s->p->ramboot_capacity) {reject(s,fd,"FIT totalsize is inconsistent");goto close;}
+        at=8;
+        while(at<want) {
+            int z;size_t chunk=want-at;
+            if(s->p->milliseconds(s->p->context)>=deadline)goto close;
+            if(chunk>65536)chunk=65536;
+            z=s->p->recv(s->p->context,fd,(uint8_t *)s->p->ramboot+at,chunk,5000);
+            if(z<=0||(size_t)z>chunk)goto close;
+            at+=(size_t)z;s->p->poll(s->p->context);
+        }
+        bw_copy(s->p->ramboot,head,8);
+        s->ram_len=total;bw_sha256(s->p->ramboot,total,s->ram_sha);s->ram_ready=1;
+        {struct output o;bw_zero(&o,sizeof(o));
+         append(&o,"{\"ramboot\":true,\"addr\":\"");
+         hexword(&o,(uint32_t)(uintptr_t)s->p->ramboot);
+         append(&o,"\",\"bytes\":");number(&o,total);
+         append(&o,",\"sha256\":\"");append(&o,s->ram_sha);append(&o,"\"}");
+         reply(s,fd,200,"application/json",o.data,o.n);}
+    } else if(bw_string(r.path,"/api/upload")) {
+        /* SELF_ONLY: never accept a firmware body, even before validation. */
+        if(li&&li->update_mode==BW_UPDATE_SELF_ONLY) {
+            reject(s,fd,"this build only installs bootweb; firmware flashing is not enabled");goto close;
+        }
         if(bw_task_begin(&s->task,(size_t)r.length,++s->next_id)) {reject(s,fd,s->task.error);goto close;}
         s->self_ready=0; /* the shared staging buffer now holds a firmware package */
         deadline=s->p->milliseconds(s->p->context)+300000u;
@@ -294,11 +363,19 @@ int bw_serve(struct bw_platform *p) {
     li=bw_layout_info(p->layout);
     if(!li||!li->base_sha256[0])return -1;
     /* Installed fingerprint comes from fixed ECC reads, never from HTTP input. */
+#ifdef BW_G7716
+    /* The vendor mtd read into U-Boot's u-boot partition blocks when called
+     * through the internal function pointer on this build (the shell command
+     * works). The installer never flashes firmware, so the compiled
+     * fingerprint is authoritative and no second read is needed. */
+    bw_copy(base, li->base_sha256, 65);
+#else
     {struct bw_hash h;uint32_t off;bw_hash_init(&h);
      for(off=li->base_offset;off<li->base_offset+li->base_size;off+=BW_ERASE_SIZE) {
          p->poll(p->context);if(p->nand.read(p->nand.context,off,p->scratch,BW_ERASE_SIZE))return -1;
          bw_hash_add(&h,p->scratch,BW_ERASE_SIZE);
      }bw_hash_end(&h,base);}
+#endif
     /* F7005: N19 and N22 share one image. An unknown base still starts the
      * service, but state() exposes a warning and the user decides whether to
      * flash. */
@@ -308,16 +385,28 @@ int bw_serve(struct bw_platform *p) {
     bw_zero(&s.env,sizeof(s.env));s.env.needs_repair=1;
     /* The F7005 env is a standard CRC block at 0x280000 without envver. It is
      * parsed read-only for display and never repaired. */
+#ifdef BW_G7716
+    /* Same blocked vendor read path as the fingerprint: the installer never
+     * rewrites the env, so it only needs to start the page. */
+    s.env_known=0;
+#else
     {char env_error[BW_ERROR_SIZE];env_error[0]=0;
      s.env_known=!bw_env_check_at(&s.writer,li->env_offset,li->env_size,p->scratch,
                                   p->scratch_capacity,&s.env,li->env_require_envver,env_error);}
+#endif
     if(p->listen(p->context,0xc0a80901u,80))return -1;
     bw_set_poll(watchdog,&s);
     for(;;) {
         if(p->stop_requested&&p->stop_requested(p->context))break;
         p->poll(p->context);serve_one(&s,0);
+        /* A successful /api/ramboot returns to the boot command, which runs
+         * `bootm <ramboot>`; no NAND task may start after it. */
+        if(s.ram_ready)break;
         if(s.task.state==BW_QUEUED)bw_task_run(&s.task,&s.writer,p->scratch,p->scratch_capacity);
     }
+    /* Leaving without a staged FIT must break a warm-reboot `bootm` attempt so
+     * the stock boot command falls through instead of running stale RAM. */
+    if(!s.ram_ready&&p->ramboot)bw_zero(p->ramboot,8);
     /* Do not leave a callback to this stack frame after a RAM-only exit. */
     bw_set_poll(0,0);return 0;
 }

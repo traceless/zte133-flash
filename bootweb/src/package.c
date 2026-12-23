@@ -176,6 +176,11 @@ static int validate(const void *v,size_t n,const char *base,uint32_t layout,stru
     bw_zero(out,sizeof(*out));bw_zero(m,sizeof(m));bw_zero(&r,sizeof(r));
     li=bw_layout_info(layout);
     if(!li)return bw_fail(error,"unsupported partition layout id");
+    /* The installer keeps the stock partitions untouched; there is no writable
+     * firmware target, so reject the package before any structural parsing or
+     * fingerprint comparison. */
+    if(li->update_mode==BW_UPDATE_SELF_ONLY)
+        return bw_fail(error,"this build only installs bootweb; firmware flashing is not enabled");
     if(check_base&&(!base||!bw_hex64(base)||!li->base_sha256[0]||!bw_string(base,li->base_sha256)))
         return bw_fail(error,"unknown/unadapted installed U-Boot code base");
     if(n<1536||n>BW_MAX_UPLOAD)return bw_fail(error,"upload length outside fixed limits");

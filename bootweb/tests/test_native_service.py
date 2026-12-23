@@ -15,9 +15,9 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from host.platform import ACCEPT, CLOSE, INIT, LISTEN, NOW, POLL, RECV, SEND, Platform
-from host.core import ERASE, WRITE
+from host.core import ERASE, WRITE, LAYOUTS
 from host.simulator import SparseNand
-from fixtures import (F7005_PREFIX, nand_seed, sys_parts_f7005, system)
+from fixtures import F7005_PREFIX, nand_seed, nand_seed_g7716, sys_parts_f7005, system
 
 SELF_SLOT, SELF_SIZE = 0x4C0000, 0x40000
 
@@ -30,12 +30,16 @@ def self_image(payload=b"bootweb-self-test" * 64, name=b"bootweb-f7005"):
 
 
 class MemoryHTTP:
-    def __init__(self, lib, *, capabilities=0, self_slot=False):
+    def __init__(self, lib, *, capabilities=0, self_slot=False, layout="f7005", boot=None):
         self.lib = lib
-        self.nand = SparseNand(nand_seed(), capabilities=capabilities,
-                               progress=self.progress, layout="f7005")
+        self.layout = layout
+        if boot is None:
+            boot = nand_seed_g7716() if layout == "g7716" else nand_seed()
+        self.nand = SparseNand(boot, capabilities=capabilities,
+                               progress=self.progress, layout=layout)
         self.upload = C.create_string_buffer(2 * 1024**2)
         self.scratch = C.create_string_buffer(0x20000)
+        self.ramboot = C.create_string_buffer(0x10000)
         self.token = "a" * 64
         self.queue, self.responses, self.errors = [], [], []
         self.active = None
@@ -53,7 +57,8 @@ class MemoryHTTP:
             port = (0, 0, ERASE(0), WRITE(0))
         self.platform = Platform(self.nand.port, None, C.addressof(self.upload), len(self.upload),
                                  C.addressof(self.scratch), len(self.scratch), self.token.encode(),
-                                 0, *self.callbacks, *port, INIT(self.stop))
+                                 LAYOUTS[layout], *self.callbacks, *port, INIT(self.stop),
+                                 C.addressof(self.ramboot), len(self.ramboot))
 
     def add(self, method, path, body=b"", *, declared=None, host="192.168.9.1", origin=None,
             token=None, disconnect_reply=False):
@@ -345,6 +350,60 @@ class NativeServiceTests(unittest.TestCase):
         self.assertEqual(transport.run(), 0)
         self.assertEqual(transport.responses[0]["status"], 409)
         self.assertIn("not available", transport.responses[0]["body"]["error"])
+
+    def test_ramboot_stages_fit_and_returns_to_uboot(self):
+        # /api/ramboot writes only to the staging buffer and stops the service,
+        # so U-Boot can run `bootm 0x88000000`; no NAND operation is allowed.
+        transport = MemoryHTTP(self.lib, capabilities=0xff)
+        fit = struct.pack(">II", 0xD00DFEED, 0x100) + b"\0" * (0x100 - 8)
+        transport.add("POST", "/api/ramboot", fit)
+        self.assertEqual(transport.run(), 0)
+        reply = transport.responses[0]
+        self.assertEqual(reply["status"], 200)
+        self.assertTrue(reply["body"]["ramboot"])
+        self.assertEqual(reply["body"]["addr"], "0x%08x" % C.addressof(transport.ramboot))
+        self.assertEqual(reply["body"]["bytes"], 0x100)
+        self.assertEqual(reply["body"]["sha256"], hashlib.sha256(fit).hexdigest())
+        self.assertEqual(transport.ramboot.raw[:0x100], fit)
+        self.assertEqual(transport.nand.events, [])
+
+    def test_ramboot_rejects_bad_magic_and_keeps_serving(self):
+        transport = MemoryHTTP(self.lib, capabilities=0xff)
+        transport.add("POST", "/api/ramboot", b"not-a-fit" + b"\0" * 64)
+        transport.add("GET", "/api/state")
+        self.assertEqual(transport.run(), 0)
+        self.assertEqual(transport.responses[0]["status"], 409)
+        self.assertIn("bad magic", transport.responses[0]["body"]["error"])
+        self.assertEqual(transport.ramboot.raw[:8], b"\0" * 8)
+        self.assertEqual(transport.responses[1]["status"], 200)
+
+    def test_g7716_installer_exposes_only_the_bootweb_slot(self):
+        # Layout 2 keeps every stock partition read-only: the state drops the
+        # firmware flag, /api/upload refuses the body, and the only NAND
+        # mutation is the 0x4C0000..0x500000 bootweb slot.
+        transport = MemoryHTTP(self.lib, capabilities=0x27, self_slot=True, layout="g7716")
+        image = self_image(name=b"bootweb-g7716")
+        transport.add("GET", "/api/state")
+        transport.add("POST", "/api/upload", system())
+        transport.add("POST", "/api/self", image)
+        transport.add("GET", "/api/state")
+        transport.add("POST", "/api/self/apply")
+        transport.add("GET", "/api/state")
+        self.assertEqual(transport.run(), 0)
+        replies = transport.responses
+        self.assertEqual(replies[0]["body"]["model"], "G7716V6")
+        self.assertEqual(replies[0]["body"]["layout"], "g7716")
+        self.assertFalse(replies[0]["body"]["firmware_flashing"])
+        self.assertEqual(replies[1]["status"], 409)
+        self.assertIn("firmware flashing is not enabled", replies[1]["body"]["error"])
+        self.assertTrue(replies[2]["body"]["self_ready"])
+        self.assertTrue(replies[3]["body"]["self_ready"])
+        self.assertEqual(replies[4]["status"], 200)
+        self.assertEqual(replies[4]["body"]["self"], "installed")
+        self.assertFalse(replies[5]["body"]["self_ready"])
+        mutated = [off for op, off in transport.nand.events if op in ("erase", "write")]
+        self.assertTrue(mutated)
+        self.assertTrue(all(SELF_SLOT <= off < SELF_SLOT + SELF_SIZE for off in mutated))
 
     def test_layout_targets_and_env_are_f7005(self):
         transport = MemoryHTTP(self.lib, capabilities=0xff)
