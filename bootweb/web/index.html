@@ -113,7 +113,7 @@ hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
   <div id="ramText"></div>
   <label for="ramUp" class="hint">上传进度</label><progress id="ramUp" max="100" value="0"></progress>
   <div><button id="ramBoot" type="button" disabled>上传并启动</button></div>
-  <div class="note">上传完成后页面会断开，设备立即启动该 ITB；断电即可回到原厂系统。不要在这里上传日常 sysupgrade.bin。若启动的 initramfs 会挂载并写入 usercfg / wlan，请在 DTS 里保持这些分区只读。</div>
+  <div class="note" style="margin-top:12px">上传完成后页面会断开，设备立即启动该 ITB；断电即可回到原厂系统。不要在这里上传日常 sysupgrade.bin。若启动的 initramfs 会挂载并写入 usercfg / wlan，请在 DTS 里保持这些分区只读。</div>
 </section>
 
 <section class="panel dangerpanel" id="bw">
@@ -131,7 +131,7 @@ hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
     <button id="selfApply" class="danger" type="button" disabled>写入并校验</button>
     <button id="selfBackup" class="ghost" type="button" disabled>下载当前 bootweb</button>
   </div>
-  <div class="note">建议先下载当前 bootweb 作为回滚副本；点“写入并校验”前会再次确认。</div>
+  <div class="note" style="margin-top:12px">建议先下载当前 bootweb 作为回滚副本；点“写入并校验”前会再次确认。</div>
   <hr>
   <p class="hint" style="margin:0 0 4px">维护操作</p>
   <button id="cancel" class="ghost" type="button" disabled>清空未执行任务</button>
