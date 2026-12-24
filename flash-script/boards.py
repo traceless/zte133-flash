@@ -108,9 +108,13 @@ F7005MV3 = Board(
         "becab8d8baae720bfd80600863f9272bf2431632aa5245935bc27df861539ae0",  # N19
         "8b8a9c40d6a3834b01900cb551d4c5194e27b226f6a9fb6ed9dee474ae7b4940",  # N22
     ),
+    # bootm 0x88000000 必须排在 nand read 之前：bootweb 返回后该 nand read 会用
+    # kernel 分区整片覆盖 0x88000000，内存启动上传的 FIT 就没了。nand read 段保留
+    # 作保底（FIT 缺失/启动失败后引导 kernel 分区），zxboot 是最后兜底。
     bootcmd=("nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000; "
              "bootm 0x88000000; "
-             "nand read 0x88000000 0x700000 0x1000000; bootm 0x88000000"),
+             "nand read 0x88000000 0x700000 0x1000000; bootm 0x88000000; "
+             "zxboot"),
     bootweb_var=("nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000 serve; "
                  "bootm 0x88000000"),
     write_mode="whole",
