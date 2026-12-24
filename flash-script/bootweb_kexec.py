@@ -23,9 +23,7 @@ import shutil
 import time
 from pathlib import Path
 
-from bootweb_env import (
-    BOOTCMD_BOOTSTRAP, BOOTWEB_VAR, build_env, read_env_block,
-)
+from bootweb_env import build_env, read_env_block
 from bootweb_mtdrw import BACK, STAGE, WORK, upload
 
 BASE = Path(__file__).resolve().parent
@@ -34,9 +32,14 @@ KEXEC = KIT / "kexec"
 KEXEC_LIBS = ("lib/libz.so.1", "lib/liblzma.so.5")
 
 
-def _patch_env(pairs, endian):
-    cmd = BOOTCMD_BOOTSTRAP.encode()
-    web = BOOTWEB_VAR.encode()
+def _patch_env(pairs, endian, board):
+    """用机型的 bootcmd/bootweb_var 覆盖。
+
+    这里曾经写死 BOOTCMD_BOOTSTRAP（= DEFAULT_BOOTCMD + "; zxboot"），
+    它停在 "bootm 0x93000000; nand read 0x88000000 ..." 的旧顺序上，
+    会把 bootweb 内存启动那段顶掉，所以必须以 boards.py 为准。"""
+    cmd = board.bootcmd.encode()
+    web = board.bootweb_var.encode()
     pairs = [(k, cmd if k == b"bootcmd" else web if k == b"bootweb" else v)
              for k, v in pairs]
     if not any(k == b"bootcmd" for k, _ in pairs):
@@ -148,7 +151,7 @@ def install_kexec(d, board, bootweb_img, execute=True):
         bak.parent.mkdir(parents=True, exist_ok=True)
         bak.write_bytes(env_blob)
         print(f"env 已备份: {bak}")
-        env_blob = _patch_env(pairs, endian)
+        env_blob = _patch_env(pairs, endian, board)
 
     cpio = _build_initramfs(board, env_blob, bootweb_img,
                             STAGE / f"initramfs-{board.key}.cpio")
