@@ -19,7 +19,7 @@
 #define BW_BOARD_SG350H "star_sg350h"
 #define BW_BOARD_G7716 "zte_g7716v6"
 /* Displayed on the recovery page and /api/state; bump for every test build. */
-#define BW_VERSION "2026.12.24-6"
+#define BW_VERSION "2026.12.24-7"
 #define BW_FDT_F7005 "zte,f7005mv3"
 #define BW_FDT_SG350H "star,sg350h"
 #define BW_FDT_G7716 "zte,g7716v6"

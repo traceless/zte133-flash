@@ -578,10 +578,13 @@ static int bw_entry_body(int argc,char *const argv[]) {
         return 1;
     }
     /* No ready blink here: the gate above already showed it. */
-    return bw_serve(&p);
+    { int r=bw_serve(&p); bw_led_shutdown(); return r; }
 #else
     if(bw_vendor_net(&p))return 1;
-    return bw_serve(&p);
+    /* serve only returns when a RAM FIT or a self-update is about to run.
+     * Hand the lamps back first: otherwise the kernel inherits four GPIOs
+     * driven low by bootweb and the panel lamps stay lit forever. */
+    { int r=bw_serve(&p); bw_led_shutdown(); return r; }
 #endif
 }
 /* uImage entry point. `bootm` starts a standalone image with the two-argument

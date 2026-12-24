@@ -18,8 +18,10 @@ button.danger{background:var(--danger);color:var(--accent-fg)}
 #theme{padding:6px 14px;margin:0}
 .hidden{display:none}
 .hint{color:var(--muted);font-size:.8rem;margin:2px 0 12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 18px}
-.kv{font-size:.76rem;color:var(--muted)}.kv b{display:block;color:var(--fg);font-weight:500;font-size:.86rem;word-break:break-all}
+.grid{display:grid;grid-template-columns:1fr;gap:8px}
+.kv{font-size:.76rem;color:var(--muted)}
+.kv b{color:var(--fg);font-weight:500;font-size:.86rem;word-break:break-all}
+.grid .kv{display:grid;grid-template-columns:88px 1fr;gap:10px;align-items:baseline}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
 .chip{font-size:.75rem;border:1px solid var(--border);border-radius:999px;padding:3px 11px;color:var(--muted);background:var(--panel-2);display:inline-flex;gap:6px;align-items:center;font-weight:450}
 .chip b{color:var(--fg);font-weight:600}
@@ -64,6 +66,7 @@ hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
 <section>
   <h2>设备信息<span class="tag">常显</span></h2>
   <div class="grid">
+    <div class="kv">版本<b id="dVer">—</b></div>
     <div class="kv">型号<b id="dModel">—</b></div>
     <div class="kv">板型标识<b id="dBoard">—</b></div>
     <div class="kv">基底<b id="dBase">—</b></div>
@@ -117,7 +120,7 @@ hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
 </section>
 
 <section class="panel dangerpanel" id="bw">
-  <h2>bootweb 维护<span class="tag"><span id="bwVer">-</span> · 槽 <span id="selfLimit">256 KiB</span></span></h2>
+  <h2>bootweb 维护<span class="tag">槽 <span id="selfLimit">256 KiB</span></span></h2>
   <p class="hint">只接受本机型的 bootweb .img。写入期间不要断电；bootweb 从内存运行，写入失败不影响当前页面，但下次启动会回到旧镜像或需要 PC 脚本重装。</p>
   <p class="note hidden" id="selfOnly">本机型当前只提供 bootweb 自维护：原厂分区（含 Wi-Fi / 光模块校准）保持只读，不提供整机固件刷写。</p>
   <div class="chips">
@@ -193,7 +196,7 @@ $('status').textContent=(states[v.state]||v.state)+(v.error?'：'+v.error:'')+(v
 const pct=v.total?Math.round(100*v.done/v.total):0;$('progress').value=pct;$('pct').textContent=pct+'%';
 const sg=v.layout==='sg350h';$('uploadHint').textContent=sg?'选择 SG350H initramfs.itb 固件（直接写入 kernel1 起始位置，不封槽）。完整上传并通过全部检查之前，不擦除 Flash。':'选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。';
 $('limit').textContent=sg?'32 MiB':(v.max_squashfs_package?mb(v.max_squashfs_package)+' MiB':'120 MiB');$('limitNote').textContent=sg?'（kernel1 槽 31.5 MiB 可用）':'（squashfs / 预构建 UBI）';
-$('bwVer').textContent=v.version||'-';$('selfLimit').textContent=v.self_size?(v.self_size/1024)+' KiB':'不可用';
+$('dVer').textContent=v.version||'-';$('selfLimit').textContent=v.self_size?(v.self_size/1024)+' KiB':'不可用';
 $('cBwV').textContent=v.self_supported?'可用':'不可用';$('cBw').className='chip '+(v.self_supported?'ok':'bad');
 $('cBwStV').textContent=v.self_ready?'有':'无';$('cBwStage').className='chip '+(v.self_ready?'warn':'');
 steps(v);
