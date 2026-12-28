@@ -22,7 +22,7 @@ MTD 节点按 /proc/mtd 的 label 解析，不再假设编号：
   * 执行 sysupgrade / 建 UBI——日常刷机由用户在 bootweb 网页上传；
   * 自动备份——请先自行备份，或按评审文档用 dd+mtdrw 拉回。
 
-所有写操作必须 --i-have-ttl 并输入 YES。失败后只能 TTL 救砖。
+所有写操作必须 --i-have-ttl 并确认 y。失败后只能 TTL 救砖。
 
 示例：
   python3 bootweb_mtdrw.py probe
@@ -445,9 +445,12 @@ def mtd_flags(t, dev):
 
 
 def mtd_writable(t, dev):
-    info = t.run(f"/tmp/mtdrw info {dev}", 20)
-    m = re.search(r"flags=(0x[0-9a-fA-F]+)", info)
-    return bool(m and (int(m.group(1), 16) & 0x400))
+    """是否可写：优先 sysfs flags，读不到再退回 /tmp/mtdrw info。
+
+    原厂固件自带 /sbin/mtd_debug 时不会再传 mtdrw，旧实现只认 mtdrw info，
+    会把可写的 whole flash 误判成只读。"""
+    fl = mtd_flags(t, dev)
+    return bool(fl is not None and fl & 0x400)
 
 
 def mtd_erasesize(t, dev):
@@ -478,7 +481,7 @@ def need_ttl(args, what):
     if not getattr(args, "i_have_ttl", False):
         sys.exit("缺少 --i-have-ttl：该操作会写 NAND，失败后需要 TTL 救砖")
     print("!! " + what)
-    if input("输入大写 YES 继续: ").strip() != "YES":
+    if input("确认继续？[y/N]: ").strip().lower() not in ("y", "yes"):
         sys.exit("已取消")
 
 

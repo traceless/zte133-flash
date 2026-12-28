@@ -16,7 +16,7 @@
 日常刷机不再用本菜单：进入 bootweb 后，在浏览器打开
   http://192.168.9.1 上传刷机包即可。
 
-写 bootweb 前弹 y/N 确认；写 env 前必须输入 YES，失败只能 TTL 救砖。
+写 bootweb 前弹 y/N 确认；写 env 前同样输入 y 确认，失败只能 TTL 救砖。
 
 运行环境：Python 3.8+（全平台）；主机侧 cpio 打包已内置，
 5 分区 kexec 路径只需设备端可执行 ARM64 kexec，Windows 同样可用。
@@ -36,7 +36,7 @@ import boards
 from boards import Board, BOARDS, F7005MV3
 from bootweb_env import build_env, read_env_block, write_env_block
 from bootweb_mtdrw import (
-    BACK, WORK, connect, ensure_mtdrw, find_mtd, have_cmd, md5, mtd_offset,
+    BACK, WORK, connect, ensure_mtdrw, find_mtd, md5, mtd_offset,
     mtd_flags, mtd_rows, mtd_writable, read_md5, read_sha256, require_whole, sha256,
     start_http, upload, whole_flash, write_partition, write_range,
 )
@@ -81,10 +81,9 @@ class Device:
         self.t = connect(kind, host, ssh_user=board.ssh_user, board=board)
         self.t.login(board)
         self.http, self.ip, self.port = start_http(host)
-        # SG350H 的 partitions 写入优先用项目自带 mtdrw（坏块/NAND 处理更可靠）；
-        # 其他机型设备自带 mtd_debug 时可不依赖外部二进制。
-        if board.write_mode == "partition" or not have_cmd(self.t, "mtd_debug"):
-            ensure_mtdrw(self.t, self.ip, self.port)
+        # env 读写和 whole flash 写入都直接调用 /tmp/mtdrw，所以每次会话都要保证它
+        # 就位：原厂固件即使带 /sbin/mtd_debug，也不能因此跳过上传。
+        ensure_mtdrw(self.t, self.ip, self.port)
 
     def close(self):
         try:
@@ -148,7 +147,7 @@ def ask_path(title, default):
 def confirm(what):
     print("\n!! " + what)
     print("!! 写坏只能 TTL 救砖。")
-    return input("输入大写 YES 继续: ").strip() == "YES"
+    return input("确认继续？[y/N]: ").strip().lower() in ("y", "yes")
 
 
 def confirm_write(what):
@@ -167,6 +166,18 @@ def wait_port(host, port, timeout):
         except OSError:
             time.sleep(2)
     return False
+
+
+def model_hint(t) -> str:
+    """取机型串：OpenWrt 有 compatible/model，原厂只有 hostname 带机型。
+
+    这串只用于打印和标签判不出时的兜底，不参与“能不能写”的判断。"""
+    out = t.run(
+        "cat /proc/device-tree/compatible 2>/dev/null | tr '\\0' ' '; echo; "
+        "cat /proc/device-tree/model 2>/dev/null; echo; "
+        "cat /tmp/sysinfo/model 2>/dev/null; echo; "
+        "uname -n", 20)
+    return " ".join(out.split())
 
 
 def find_bootweb_part(t):
@@ -240,9 +251,19 @@ def step1():
         release = d.t.run("cat /etc/openwrt_release 2>/dev/null", 10)
         is_openwrt = "DISTRIB_ID" in release or "OpenWrt" in release
         print(f"系统: {'OpenWrt' if is_openwrt else '原厂/未知'}")
+        # OpenWrt 的 compatible/model 是板级串，原厂只有 hostname 带机型；仅作提示与兜底。
+        hint = model_hint(d.t)
+        print(f"机型串: {hint or '<空>'}")
 
         detected = boards.detect(r["label"] for r in rows)
-        if detected.key != BOARD.key:
+        if detected is None:
+            detected = boards.detect_by_name(hint)
+            if detected:
+                print(f"!! /proc/mtd 标签无法判定，按机型串推断为 {detected.name}（仅供参考）")
+        if detected is None:
+            print(f"!! 无法从 /proc/mtd 唯一判定机型；请按分区偏移与 U-Boot 指纹"
+                  f"确认当前选择 {BOARD.name} 是否为目标机")
+        elif detected.key != BOARD.key:
             print(f"!! /proc/mtd 更像 {detected.name}，当前选择 {BOARD.name}；"
                   "请确认机型后再写")
         else:

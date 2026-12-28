@@ -209,10 +209,13 @@ ALIASES = {
 }
 
 # /proc/mtd label 特征：用于未显式指定机型时自动判断。
+# 注意：原厂 F7005MV3（15 个分区）与 G7716V6 都含 u-boot/others/kernel1/rootfs1，
+# 单看这些标签无法区分；G7716V6 独有 256 MiB 的 whole flash 整片视图（mtd0），
+# F7005MV3 的原厂布局和 ImmortalWrt 5 分区布局都没有该节点。
 DETECT = {
     "sg350h": ("boot", "kernel1", "ubiconcat0", "GN25L95_datas"),
-    "f7005mv3": ("u-boot", "others", "kernel"),
-    "g7716v6": ("u-boot", "others", "kernel1", "rootfs1"),
+    "g7716v6": ("whole flash", "u-boot", "others", "kernel1", "rootfs1"),
+    "f7005mv3": ("u-boot", "others", "kernel/ubi 或 kernel1/rootfs1"),
 }
 
 
@@ -225,18 +228,46 @@ def resolve(name: str | None, default: "Board" = F7005MV3) -> "Board":
     return BOARDS[key]
 
 
-def detect(labels) -> "Board":
-    """按 /proc/mtd label 猜测机型。"""
+def detect(labels) -> "Board | None":
+    """按 /proc/mtd label 猜测机型；无法唯一判定时返回 None。"""
     have = set(labels)
-    # G7716 与 SG350H 都有 kernel1+others；G7716 另有 u-boot/rootfs1，优先匹配。
-    if {"u-boot", "others", "kernel1", "rootfs1"} <= have:
-        return G7716V6
-    # SG350H 用 kernel1 和 8 个典型节点，其次匹配，避免和 F7005 的 kernel 混淆。
-    if {"kernel1", "others"} <= have:
+    # SG350H 独有 ubiconcat0/boot 节点，先排除，避免 kernel1/others 规则误命中。
+    if {"boot", "ubiconcat0"} <= have:
         return SG350H
-    if {"u-boot", "others"} <= have:
+    # F7005MV3：原厂 15 分区（kernel1/rootfs1）与 ImmortalWrt 5 分区（kernel/ubi）
+    # 都带 parameter tags，用它作为正向证据，并放在 G7716V6 之前优先命中。
+    # 代价：G7716V6 若也带 parameter tags 会被判成 F7005MV3，需人工按指纹确认。
+    if {"u-boot", "others", "parameter tags"} <= have:
         return F7005MV3
-    return F7005MV3
+    # G7716V6：whole flash + kernel1/rootfs1，且没有 kernel/ubi 节点。
+    # 注意原厂 F7005MV3 同样有 whole flash，所以本规则必须排在 F7005 之后。
+    if ("whole flash" in have
+            and {"kernel1", "rootfs1"} <= have
+            and not ({"kernel", "ubi"} & have)):
+        return G7716V6
+    return None
+
+
+# 机型串关键字：compatible/model/hostname 在不同固件里写法不同，按子串匹配。
+NAME_HINTS = (
+    ("f7005", F7005MV3),
+    ("g7716", G7716V6),
+    ("sg350", SG350H),
+    ("sg351", SG350H),
+)
+
+
+def detect_by_name(text: str) -> "Board | None":
+    """按机型串关键字兜底。
+
+    OpenWrt 的 /proc/device-tree/compatible 是板级串（如 zte,f7005mv3），
+    原厂固件只有 hostname 带机型（如 F7005MV3）；两者都含机型关键字。
+    仅在 /proc/mtd 标签判不出时使用，结果只作提示。"""
+    low = (text or "").lower()
+    for key, board in NAME_HINTS:
+        if key in low:
+            return board
+    return None
 
 
 def is_known_base(board: "Board", sha: str) -> bool:

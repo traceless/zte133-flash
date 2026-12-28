@@ -359,3 +359,5 @@ bootweb 网页上传路径已实机验证：浏览器选择标准 `sysupgrade.bi
 - [固件源码评审](docs/REVIEW-2026-11-30.md)
 - [刷机方案评审（bootweb + bootstrap）](flash-script/REVIEW-telnet-flash.md)
 - [mtdrw 使用说明](mtdrw/README.md)
+
+新增 G7716v6
