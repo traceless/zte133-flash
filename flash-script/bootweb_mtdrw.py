@@ -445,9 +445,9 @@ def mtd_flags(t, dev):
 
 
 def mtd_writable(t, dev):
-    info = t.run(f"/tmp/mtdrw info {dev}", 20)
-    m = re.search(r"flags=(0x[0-9a-fA-F]+)", info)
-    return bool(m and (int(m.group(1), 16) & 0x400))
+    # 优先 /sys/class/mtd/<name>/flags，避免 /tmp/mtdrw 尚未上传时误判为只读。
+    fl = mtd_flags(t, dev)
+    return fl is not None and bool(fl & 0x400)
 
 
 def mtd_erasesize(t, dev):

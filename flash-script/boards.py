@@ -189,11 +189,12 @@ def resolve(name: str | None, default: "Board" = F7005MV3) -> "Board":
 def detect(labels) -> "Board":
     """按 /proc/mtd label 猜测机型。"""
     have = set(labels)
-    # SG350H 用 kernel1 和 8 个典型节点，优先匹配，避免和 F7005 的 kernel 混淆。
+    # F7005MV3 原厂双槽固件也有 kernel1/kernel2 和 others，
+    # 但有 u-boot 和 whole flash 时应判为 F7005MV3，不能误报 SG350H。
+    if {"u-boot", "others"} <= have or "whole flash" in have:
+        return F7005MV3
     if {"kernel1", "others"} <= have:
         return SG350H
-    if {"u-boot", "others"} <= have:
-        return F7005MV3
     return F7005MV3
 
 

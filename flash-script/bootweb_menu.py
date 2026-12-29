@@ -36,7 +36,7 @@ import boards
 from boards import Board, BOARDS, F7005MV3
 from bootweb_env import build_env, read_env_block, write_env_block
 from bootweb_mtdrw import (
-    BACK, WORK, connect, ensure_mtdrw, find_mtd, have_cmd, md5, mtd_offset,
+    BACK, WORK, connect, ensure_mtdrw, find_mtd, md5, mtd_offset,
     mtd_flags, mtd_rows, mtd_writable, read_md5, read_sha256, require_whole, sha256,
     start_http, upload, whole_flash, write_partition, write_range,
 )
@@ -81,10 +81,9 @@ class Device:
         self.t = connect(kind, host, ssh_user=board.ssh_user, board=board)
         self.t.login(board)
         self.http, self.ip, self.port = start_http(host)
-        # SG350H 的 partitions 写入优先用项目自带 mtdrw（坏块/NAND 处理更可靠）；
-        # 其他机型设备自带 mtd_debug 时可不依赖外部二进制。
-        if board.write_mode == "partition" or not have_cmd(self.t, "mtd_debug"):
-            ensure_mtdrw(self.t, self.ip, self.port)
+        # 自检的 mtd_writable、env 读写和 bootweb 写入都依赖 /tmp/mtdrw；
+        # 设备自带 mtd_debug 也不能替代它，必须每次会话都确保已上传。
+        ensure_mtdrw(self.t, self.ip, self.port)
 
     def close(self):
         try:
