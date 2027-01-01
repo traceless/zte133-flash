@@ -6,6 +6,8 @@
 
 默认构建仍链接 `adapter/vendor_unverified.c`，始终拒绝启动。F7005MV3 的 RAM 构建（`adapter/vendor_ram.c`，需 `--vendor-ram`）在运行时发现 MTD/以太网结构；`--vendor-write` 额外开放 kernel+root 写入。只有这类 F7005 构建产物才允许刷入，其余构建仍是未适配占位。
 
+F7005MV3 的 vendor U-Boot 链接基址固定为 `0x82000000`，映像重定位到 DRAM 顶端：512 MiB 机器位于 `0x9E000000..0xA0000000`，1 GiB 机器位于 `0xBE000000..0xC0000000`。bootweb 从实时 `gd` 指针选择对应窗口，并把同一窗口用于 `gd`/`relocaddr` 校验、MTD/以太网结构扫描和 U-Boot 函数指针校验。1 GiB 配置已在实机验证 serve 模式、3 秒 Reset 门控后的正常启动以及 kernel+rootfs 的完整刷写。
+
 G7716V6（ZX279133，1 GiB，原厂 14 分区）目前只有**安装器构建**：`--board g7716 --vendor-ram --vendor-write --g7716-base <sha256>`。它保留原厂分区（含 `wlan` 里 QCN9224 校准与 `usercfg` 光校准），不提供整机固件刷写，只能维护 `others` 尾部 `0x4C0000..0x500000` 的 bootweb 槽。Reset 键已在实机确认：`gpio1 line9` 低有效（gpio1 line9 = GPIO25 → pinctrl pin 66 = p5-0，bank5 mux `0x10e20014` bits[1:0]=3，输入 `0x10d10054` bit9；按住拉低、松开恢复 1）。窗口指示灯也已实测：`gpio4` line2..line5 依次驱动面板 **LAN1–LAN4**（低有效，pinctrl pin 62–65 = `0x10e20010` bits[11:8]，本来就是 GPIO、DIR 也是输出，只需写 SET/CLEAR），bootweb 在 3 秒窗口内让四个灯同闪、进入 serve 后四灯常亮，正常启动则恢复原状态。U-Boot 链接基址由 `gd` 的 `relocaddr/reloc_off` 在运行时推导，不写死猜测值。按住 Reset 3 秒进入页面；也可用 `bootm 0x93000000 serve` 强制进入。
 
 ## 已实现与仍缺少的部分

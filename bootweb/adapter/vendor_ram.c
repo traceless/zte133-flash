@@ -101,6 +101,36 @@
 #define BW_GD_RELOCADDR 0x70u
 #define BW_GD_RELOC_OFF 0x98u
 
+/* F7005 and SG350H keep a fixed U-Boot link base and relocate the vendor
+ * image near the top of DRAM. A 512 MiB board lands in the 32 MiB below
+ * 0xA0000000; a 1 GiB board lands in the same top-of-DRAM window below
+ * 0xC0000000. Select the window from the live gd pointer so the gd/relocaddr
+ * checks, the MTD/ethernet scan and the function-pointer checks all cover the
+ * same region. */
+#define BW_UB_WIN512_START 0x9E000000ull
+#define BW_UB_WIN512_END   0xA0000000ull
+#define BW_UB_WIN1G_START  0xBE000000ull
+#define BW_UB_WIN1G_END    0xC0000000ull
+#ifndef BW_UB_DERIVE_BASE
+static int bw_ub_win_for(uintptr_t p, uintptr_t *lo, uintptr_t *hi) {
+    if (p >= BW_UB_WIN512_START && p < BW_UB_WIN512_END) {
+        *lo = BW_UB_WIN512_START;
+        *hi = BW_UB_WIN512_END;
+        return 1;
+    }
+    if (p >= BW_UB_WIN1G_START && p < BW_UB_WIN1G_END) {
+        *lo = BW_UB_WIN1G_START;
+        *hi = BW_UB_WIN1G_END;
+        return 1;
+    }
+    return 0;
+}
+#endif
+/* Defaults match the previous fixed 0x9E000000-0xA0000000 checks, so the
+ * derived-base G7716 build is unaffected. */
+static uintptr_t bw_ub_win_start = BW_UB_WIN512_START;
+static uintptr_t bw_ub_win_end = BW_UB_WIN512_END;
+
 #define BW_ETH_DEV_STATE 0x28u
 #define BW_ETH_DEV_INIT  0x30u
 #define BW_ETH_DEV_SEND  0x38u
@@ -372,7 +402,12 @@ static int bw_ub_init(void) {
 #ifdef BW_UB_DERIVE_BASE
     if (gd < BW_DRAM_START || gd >= BW_DRAM_END) return -1;
 #else
-    if (gd < 0x9E000000ull || gd >= 0xA0000000ull) return -1;
+    {
+        uintptr_t lo, hi;
+        if (!bw_ub_win_for(gd, &lo, &hi)) return -1;
+        bw_ub_win_start = lo;
+        bw_ub_win_end = hi;
+    }
 #endif
     off = *(volatile uint64_t *)(gd + BW_GD_RELOC_OFF);
     addr = *(volatile uint64_t *)(gd + BW_GD_RELOCADDR);
@@ -394,7 +429,12 @@ static int bw_ub_init(void) {
     bw_log_text("\r\n");
 #else
     if (addr != BW_UB_LINK_BASE + off) return -1;
-    if (addr < 0x9E000000ull || addr >= 0xA0000000ull) return -1;
+    {
+        uintptr_t lo, hi;
+        if (!bw_ub_win_for((uintptr_t)addr, &lo, &hi) ||
+            lo != bw_ub_win_start || hi != bw_ub_win_end)
+            return -1;
+    }
 #endif
     bw_log_text("[bootweb] uboot word@relocaddr=0x");
     bw_log_hex(*(volatile uint64_t *)addr, 16);
@@ -524,8 +564,7 @@ struct bw_oob_ops {
 #define BW_MTD_INDEX      0x40u
 #define BW_MTD_READ_OOB   0x98u
 #define BW_MTD_BLOCK_BAD  0x100u
-#define BW_IMAGE_START    0x9E000000ull
-#define BW_IMAGE_END      0xA0000000ull
+/* U-Boot function pointers are inside the window selected in bw_ub_init(). */
 typedef int (*bw_read_oob_fn)(void *mtd, uint64_t from, struct bw_oob_ops *ops);
 
 /* Page-aligned reads through the discovered mtd_info. spinand_mtd_read also
@@ -539,7 +578,7 @@ static int bw_f7005_read(void *context, uint32_t offset, void *dst, size_t len) 
     (void)context;
     if (!bw_mtd || (offset & (BW_PAGE_SIZE - 1u))) return -1;
     fn = *(volatile uint64_t *)((uintptr_t)bw_mtd + BW_MTD_READ_OOB);
-    if (fn < BW_IMAGE_START || fn >= BW_IMAGE_END) return -1;
+    if (fn < bw_ub_win_start || fn >= bw_ub_win_end) return -1;
     while (done < len) {
         struct bw_oob_ops ops;
         size_t chunk = len - done;
@@ -580,7 +619,7 @@ static int bw_f7005_is_bad(void *context, uint32_t offset) {
     if (!bw_mtd || offset >= BW_FLASH_SIZE || (offset & (BW_ERASE_SIZE - 1u)))
         return -1;
     fn = *(volatile uint64_t *)((uintptr_t)bw_mtd + BW_MTD_BLOCK_BAD);
-    if (fn < BW_IMAGE_START || fn >= BW_IMAGE_END) return -1;
+    if (fn < bw_ub_win_start || fn >= bw_ub_win_end) return -1;
     rc = (int)bw_ub_call((uintptr_t)fn, (uintptr_t)bw_mtd,
                          (uint64_t)offset, 0, 0, 0, 0, &bw_gd_ptr);
     return rc < 0 ? -1 : (rc ? 1 : 0);
@@ -595,7 +634,7 @@ static int bw_f7005_reboot(void *context) {
      * halt the vendor MAC and hand the LED/PHY registers back first. */
     if (bw_eth && bw_eth->state) {
         uint64_t fn = (uint64_t)(uintptr_t)bw_eth->halt;
-        if (fn >= BW_IMAGE_START && fn < BW_IMAGE_END)
+        if (fn >= bw_ub_win_start && fn < bw_ub_win_end)
             bw_ub_call((uintptr_t)fn, (uintptr_t)bw_eth, 0, 0, 0, 0, 0,
                        &bw_gd_ptr);
         bw_eth->state = 0;
@@ -619,7 +658,7 @@ typedef int (*bw_write_oob_fn)(void *mtd, uint64_t to, struct bw_oob_ops *ops);
 static int bw_f7005_erase_block(uint32_t block) {
     struct bw_ub_erase_info instr = {0};
     uint64_t fn = *(volatile uint64_t *)((uintptr_t)bw_mtd + BW_MTD_ERASE);
-    if (fn < BW_IMAGE_START || fn >= BW_IMAGE_END) return -1;
+    if (fn < bw_ub_win_start || fn >= bw_ub_win_end) return -1;
     instr.mtd = bw_mtd;
     instr.addr = block;
     instr.len = BW_ERASE_SIZE;
@@ -630,7 +669,7 @@ static int bw_f7005_write_page(uint32_t offset, const void *page) {
     struct bw_oob_ops ops = {0};
     uint64_t fn = *(volatile uint64_t *)((uintptr_t)bw_mtd + BW_MTD_WRITE_OOB);
     int rc;
-    if (fn < BW_IMAGE_START || fn >= BW_IMAGE_END) return -1;
+    if (fn < bw_ub_win_start || fn >= bw_ub_win_end) return -1;
     ops.mode = 0; /* MTD_OPS_PLACE_OOB, data page with generated ECC */
     ops.len = BW_PAGE_SIZE;
     ops.datbuf = (uint8_t *)page;
@@ -765,6 +804,9 @@ static int bw_discover_mtd(void) {
         bw_scan_start = center > 0x4000000u ? center - 0x4000000u : BW_DRAM_START;
         bw_scan_end = center + 0x4000000u < BW_DRAM_END ? center + 0x4000000u : BW_DRAM_END;
     }
+#else
+    bw_scan_start = bw_ub_win_start;
+    bw_scan_end = bw_ub_win_end;
 #endif
     bw_log_text("[bootweb] scan 0x");
     bw_log_hex(bw_scan_start, 8);
