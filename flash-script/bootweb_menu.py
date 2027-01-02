@@ -5,7 +5,8 @@
 前提：原厂 telnet 可用，或 OpenWrt SSH 可用，设备处于原厂或 bootweb 缺失状态。
 作用：自检 → 备份 env/指纹 → 写 bootweb → 写 env 引导参数 → 重启进 bootweb。
 
-机型差异全部在 boards.py：
+F7015MV3 N19 进入独立原厂菜单，需要 Python 3.11+。
+其他机型的差异在 boards.py：
   f7005mv3  原厂 telnet / OpenWrt SSH；有 whole flash 时按绝对偏移写，
             无 whole flash（5 分区）时走 kexec 诊断内核；env 由 Linux 写。
   sg350h    原厂 telnet（admin 登录后 su root）直接写 others 尾部 0x5C0000；
@@ -93,13 +94,16 @@ class Device:
                 self.http.terminate()
 
 
-def select_board() -> Board:
+def select_board() -> Board | None:
     print("\n机型：")
     items = list(BOARDS.values())
     for i, b in enumerate(items, 1):
         print(f" [{i}] {b.name}（{b.key}）")
+    print(f" [{len(items)+1}] F7015MV3 移动版 N19（原厂专用菜单）")
     while True:
-        c = input(f"选择 [1-{len(items)}]（回车={items[0].name}）: ").strip()
+        c = input(f"选择 [1-{len(items)+1}]（回车={items[0].name}）: ").strip()
+        if c == str(len(items)+1):
+            return None
         if not c:
             return items[0]
         if c.isdigit() and 1 <= int(c) <= len(items):
@@ -733,7 +737,11 @@ def menu():
     global BOARD
     print("bootweb bootstrap 菜单")
     try:
-        BOARD = select_board()
+        selected = select_board()
+        if selected is None:
+            from f7015_stock import menu as stock_menu
+            return stock_menu()
+        BOARD = selected
         select_connection(BOARD)
     except (EOFError, KeyboardInterrupt):
         print()

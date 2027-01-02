@@ -6,6 +6,7 @@ import ipaddress
 import re
 import secrets
 import threading
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -162,20 +163,12 @@ def stage(t, stages, write=False):
     return reply
 
 
-def main():
-    """Installation is opt-in and only available on unmodified stock N19."""
-    import argparse
+def run(args, automatic=None, only_backup=False):
     import getpass
     from types import SimpleNamespace
     from bootweb_mtdrw import Telnet
+    from f7015_backup import backup
 
-    parser = argparse.ArgumentParser(description="F7015MV3 N19 原厂安装器，默认仅预检，临时文件放在 /tmp")
-    parser.add_argument("backup", type=Path)
-    parser.add_argument("checksum", help="制作原厂整片备份时记录的 SHA256")
-    parser.add_argument("image", type=Path, nargs="?", default=WRITER_PATH)
-    parser.add_argument("--install-experimental", action="store_true",
-                        help="安装实验版 BootWeb 和启动环境，尚未实机验证，存在变砖风险")
-    args = parser.parse_args()
     digest = sha(args.image.read_bytes())
     require(digest in (IMAGE, WRITER), "unverified BootWeb build")
     if args.install_experimental:
@@ -186,6 +179,10 @@ def main():
     try:
         require(t.s.getsockname()[0] == "192.168.1.100", "check direct LAN address")
         t.login(SimpleNamespace(telnet_user="root", telnet_pass=password))
+        if automatic is not None:
+            args.backup, args.checksum = backup(t, automatic)
+            if only_backup:
+                return
         stages = probe(t, args.backup, args.checksum, args.image)
         stage(t, stages)
         print("预检通过。未擦写 NAND，未重启。")
@@ -194,15 +191,72 @@ def main():
         writer = WRITER_PATH.read_bytes()
         require(sha(writer) == WRITER and stages[2][SLOT:] == writer.ljust(END-SLOT, b"\xff"),
                 "writer changed")
-        print("实验版尚未实机验证。将擦写 256 KiB BootWeb 槽和 128 KiB 单副本环境。")
+        print("从原厂首次安装直刷版尚未实测。将擦写 256 KiB BootWeb 槽和 128 KiB 单副本环境。")
         print("请确认有本机备份及救援条件。写入失败可能无法启动，不要断电。")
         if input("输入 INSTALL F7015MV3 N19 继续，其他输入取消：") != "INSTALL F7015MV3 N19":
             print("已取消，未写入。")
             return
-        stage(t, stages, write=True)
+        # Recheck the saved copy and the connected device after the prompt.
+        require(probe(t, args.backup, args.checksum, args.image) == stages,
+                "备份或现场已变化，已停止")
+        try:
+            stage(t, stages, write=True)
+        except (Exception, KeyboardInterrupt):
+            print("写入结果不明。保持通电，不要重试或重启，请先检查现场。")
+            raise
         print("BootWeb 和环境回读通过。尚未刷系统，请先验证不按键启动和 Reset 恢复页。")
+        print("确认正常启动后再断电重开，LAN 灯连续闪烁时按住 Reset 约 4 秒后松开。")
+        print("电脑切到 192.168.9.2/24，打开 http://192.168.9.1/ 上传 F7015MV3 专用 sysupgrade.bin。")
     finally:
         t.close()
+
+
+def menu():
+    from types import SimpleNamespace
+    if sys.version_info < (3, 11):
+        print("F7015MV3 菜单需要 Python 3.11 或更高版本。")
+        return
+    print("""
+F7015MV3 移动版 N19 · 原厂专用（实验）
+断开光纤，电脑 192.168.1.100/24 直连 LAN1。需要已授权的 root Telnet。
+备份含设备私密信息，明文传输，仅在隔离网络操作。不要公开备份。
+ [1] 仅自动备份整片 NAND
+ [2] 自动备份并预检（不写入）
+ [3] 自动备份、预检并安装 BootWeb（需再次确认，不刷系统）
+ [q] 退出""")
+    try:
+        while True:
+            choice = input("选择 [回车退出]：").strip().lower()
+            if choice in ("", "q"):
+                return
+            if choice in ("1", "2", "3"):
+                break
+            print("请输入 1、2、3 或 q。")
+        default = Path.home() / "BootWeb-backups"
+        root = input(f"备份保存目录 [回车使用 {default}]：").strip() or default
+        args = SimpleNamespace(image=WRITER_PATH, install_experimental=choice == "3")
+        run(args, root, only_backup=choice == "1")
+    except (EOFError, KeyboardInterrupt):
+        print("\n操作中断。")
+    except (OSError, ValueError, RuntimeError) as exc:
+        print("操作停止：", exc)
+        sys.exit(1)
+
+
+def main():
+    """Installation is opt-in and only available on unmodified stock N19."""
+    import argparse
+    if len(sys.argv) == 1:
+        return menu()
+
+    parser = argparse.ArgumentParser(description="F7015MV3 N19 原厂安装器，默认仅预检，临时文件放在 /tmp")
+    parser.add_argument("backup", type=Path)
+    parser.add_argument("checksum", help="制作原厂整片备份时记录的 SHA256")
+    parser.add_argument("image", type=Path, nargs="?", default=WRITER_PATH)
+    parser.add_argument("--install-experimental", action="store_true",
+                        help="安装实验版 BootWeb 和启动环境，原厂首次安装直刷版尚未实测，存在变砖风险")
+    args = parser.parse_args()
+    run(args)
 
 
 if __name__ == "__main__":

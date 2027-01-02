@@ -1,6 +1,7 @@
 # ZTE ZXHN F7005MV3 — ImmortalWrt 免拆刷机
 
 > [F7015MV3 移动版 N19 专用说明](flash-script/f7015mv3/README.md) · 一台已装 ZWRT 的 N19 样机通过 BootWeb 网页接口直刷实测，仍属实验功能，请勿套用 F7005 的镜像或安装步骤。
+> 在仓库根目录运行 `python3 flash-script/f7015_stock.py` 进入中文菜单，可自动备份、预检和安装 BootWeb。需 Python 3.11+ 和已授权的原厂 root Telnet。新菜单和原厂首次安装直刷版仍待实机验证。
 
 本仓库记录 ZTE ZXHN F7005MV3（ZX279133，ARM64）刷入 ImmortalWrt 的完整方案、脚本和实机验证记录。
 

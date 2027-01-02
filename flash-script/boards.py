@@ -210,7 +210,7 @@ ALIASES = {
 
 # /proc/mtd label 特征：用于未显式指定机型时自动判断。
 # F7015MV3 和部分 F7005MV3 原厂系统都有 whole flash 和 parameter tags。
-# F7015MV3 暂不注册为可安装目标。
+# F7015MV3 由专用菜单处理，不注册为通用安装目标。
 F7015_N19 = "44f51dc8b56efcce92a5c336bf302fd967be74a15186f88a26d51aa35f08cef6"
 
 
