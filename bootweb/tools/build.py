@@ -27,7 +27,7 @@ def main():
                    else ROOT / ".build/toolchain/zig-x86_64-linux-0.14.1/zig")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", type=Path, default=default_zig)
-    parser.add_argument("--board", choices=("f7005", "sg350h", "g7716"), default="f7005",
+    parser.add_argument("--board", choices=("f7005", "sg350h", "g7716", "f7015mv3"), default="f7005",
                         help="select native adapter constants/output name")
     parser.add_argument("--host-only", action="store_true")
     parser.add_argument("--test-core", action="store_true", help="also build isolated synthetic-NAND test DLL")
@@ -60,6 +60,8 @@ def main():
                              "only an already-erased block "
                              "(BW_F7005_WRITE_TEST=1; requires --vendor-ram)")
     args = parser.parse_args()
+    if args.board == "f7015mv3" and args.vendor_write:
+        parser.error("F7015MV3 is RAM-only pending hardware validation")
     if args.vendor_write:
         args.vendor_ram = True
     if args.f7005_write_test and not args.vendor_ram:
@@ -76,6 +78,7 @@ def main():
     suffix = ".dll" if sys.platform == "win32" else ".so"
     fake_f7005 = hashlib.sha256(b"B" * 0x20000).hexdigest()
     fake_sg350h = hashlib.sha256(b"S" * 0x20000).hexdigest()
+    fake_f7015mv3 = hashlib.sha256(b"M" * 0x20000).hexdigest()
     fake_g7716 = hashlib.sha256(b"G" * 0x20000).hexdigest()
     host_flags = [*flags, *(["-fsanitize=undefined", "-fsanitize-trap=undefined"] if args.ubsan else [])]
     command = [str(zig), "cc", *host_flags, *map(str, SOURCES), "-shared"]
@@ -89,6 +92,7 @@ def main():
         subprocess.run([*command, '-DBW_TEST_BASE="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_F7005="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_SG350H="' + fake_sg350h + '"',
+                        '-DBW_TEST_BASE_F7015MV3="' + fake_f7015mv3 + '"',
                         '-DBW_TEST_BASE_G7716="' + fake_g7716 + '"', "-o",
                         str(build / ("bootweb-test" + suffix))], check=True)
     if not args.host_only or args.test_service:
@@ -103,6 +107,7 @@ def main():
                         '-DBW_TEST_BASE="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_F7005="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_SG350H="' + fake_sg350h + '"',
+                        '-DBW_TEST_BASE_F7015MV3="' + fake_f7015mv3 + '"',
                         '-DBW_TEST_BASE_G7716="' + fake_g7716 + '"',
                         "-o", str(build / ("bootweb-service-test" + suffix))], check=True)
     if not args.host_only or args.test_net:
@@ -111,16 +116,18 @@ def main():
         if not all(p.is_file() for p in net_sources):
             parser.error("provide --lwip-dir pointing to a complete lwIP src/ directory")
     if args.test_net:
-        subprocess.run([str(zig), "cc", *host_flags, "-I" + str(ROOT / "adapter/lwip"),
+        # Darwin defines SSIZE_MAX but lwIP disables unistd.h for bare metal.
+        net_flags = ["-include", "unistd.h"] if sys.platform == "darwin" else []
+        subprocess.run([str(zig), "cc", *host_flags, *net_flags, "-I" + str(ROOT / "adapter/lwip"),
                         "-I" + str(lwip / "include"), *map(str, net_sources),
                         str(ROOT / "src/hash.c"), "-shared", *([] if sys.platform == "win32" else ["-fPIC"]),
                         "-o", str(build / ("bootweb-net-test" + suffix))], check=True)
     if not args.host_only:
-        prefix = {"sg350h": "bootweb-sg350h", "g7716": "bootweb-g7716"}.get(args.board, "bootweb")
+        prefix = {"f7015mv3": "bootweb-f7015mv3", "sg350h": "bootweb-sg350h", "g7716": "bootweb-g7716"}.get(args.board, "bootweb")
         if args.vendor_ram:
             base = {"sg350h": args.sg350h_base,
                     "g7716": args.g7716_base}.get(args.board, args.f7005_base)
-            if not base and not args.allow_unknown_base:
+            if args.board != "f7015mv3" and not base and not args.allow_unknown_base:
                 parser.error("--vendor-ram needs --" + args.board + "-base <sha256>: an "
                              "empty fingerprint makes bw_serve fail closed before listen, so "
                              "the flashed image boots and logs but can never serve HTTP")
@@ -133,6 +140,8 @@ def main():
                       '-DBW_BASE_G7716="' + args.g7716_base + '"']
             if args.board == "sg350h":
                 define.append("-DBW_SG350H=1")
+            elif args.board == "f7015mv3":
+                define.append("-DBW_F7015MV3=1")
             elif args.board == "g7716":
                 define.append("-DBW_G7716=1")
             if args.vendor_write:

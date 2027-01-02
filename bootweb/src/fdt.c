@@ -117,24 +117,43 @@ static int no_mtd_alias(void *v,const char *path,const char *name,const uint8_t 
     if(!name||!bw_string(path,"/aliases")||slen(name)<3||!bw_equal(name,"mtd",3))return 0;
     ++*count;return -1;
 }
+static int nand_ubi(struct tree *t,char *error,const char *compatible,
+                    const char *const *names,const uint32_t *offs,
+                    const uint32_t *sizes,const unsigned *readonly,unsigned count);
 static int f7005(struct tree *t,char *error) {
     static const char *names[5]={"u-boot","others","parameter tags","kernel","ubi"};
     static const uint32_t offs[5]={0,0x300000,0x500000,0x700000,0x1700000};
     static const uint32_t sizes[5]={0x300000,0x200000,0x200000,0x1000000,0xe900000};
     static const unsigned readonly[5]={1,1,1,0,0};
-    const char *parts[5];
+    return nand_ubi(t,error,BW_FDT_F7005,names,offs,sizes,readonly,5);
+}
+static int f7015mv3(struct tree *t,char *error) {
+    static const char *const names[]={"u-boot","others","parameter tags","wlan",
+        "usercfg","middle","kernel","ubi","bbt_reserved"};
+    static const uint32_t offs[]={0,0x300000,0x500000,0x700000,0x900000,
+        0x1100000,0x1700000,0x2700000,0xff00000};
+    static const uint32_t sizes[]={0x300000,0x200000,0x200000,0x200000,0x800000,
+        0x600000,0x1000000,0xd800000,0x100000};
+    static const unsigned readonly[]={1,1,1,1,1,1,0,0,1};
+    return nand_ubi(t,error,BW_FDT_F7015MV3,names,offs,sizes,readonly,9);
+}
+static int nand_ubi(struct tree *t,char *error,const char *compatible,
+                    const char *const *names,const uint32_t *offs,
+                    const uint32_t *sizes,const unsigned *readonly,unsigned count) {
+    const char *parts[9];
     struct discovery d;struct query q;char ancestor[384];size_t len;unsigned i,mtd=0,real=0;
     bw_zero(&d,sizeof(d));
     if(walk(t,discover,&d)||d.parents!=1||walk(t,children,&d))
         return bw_fail(error,"invalid/ambiguous FDT partition tree");
-    if(get(t,"","compatible",&q)||!q.found||!string_list(q.value,q.size,BW_FDT_F7005))
+    if(get(t,"","compatible",&q)||!q.found||!string_list(q.value,q.size,compatible))
         return bw_fail(error,"wrong FDT board");
     if(get(t,"/chosen","bootargs",&q)||q.found)
         return bw_fail(error,"FDT must not carry bootargs (U-Boot env owns them)");
     if(get(t,d.parent,"#address-cells",&q)||!q.found||q.size!=4||bw_be32(q.value)!=1||
        get(t,d.parent,"#size-cells",&q)||!q.found||q.size!=4||bw_be32(q.value)!=1)
         return bw_fail(error,"unsupported FDT partition cells");
-    if(d.count<5||d.count>6)return bw_fail(error,"FDT must describe 5 partitions");
+    if(count==9&&d.count!=9)return bw_fail(error,"F7015MV3 requires 9 partitions");
+    if(count==5&&(d.count<5||d.count>6))return bw_fail(error,"FDT must describe 5 partitions");
     if(!enabled(t,d.parent,&q)||walk(t,no_mtd_alias,&mtd))
         return bw_fail(error,"disabled FDT table / unexpected mtd alias");
     bw_copy(ancestor,d.parent,slen(d.parent)+1);
@@ -147,18 +166,20 @@ static int f7005(struct tree *t,char *error) {
     for(i=0;i<d.count;i++) {
         if(get(t,d.children[i],"label",&q)||!q.found)
             return bw_fail(error,"FDT partition label missing");
-        if(q.size==12&&bw_equal(q.value,"whole flash",12))continue;
-        if(real==5)return bw_fail(error,"FDT describes more than 5 partitions");
+        if(count==5&&q.size==12&&bw_equal(q.value,"whole flash",12))continue;
+        if(real==count)return bw_fail(error,"FDT has too many partitions");
         parts[real++]=d.children[i];
     }
-    if(real!=5)return bw_fail(error,"FDT must describe 5 partitions");
-    for(i=0;i<5;i++) {
+    if(real!=count)return bw_fail(error,"FDT partition count mismatch");
+    for(i=0;i<count;i++) {
         if(get(t,parts[i],"label",&q)||!q.found||q.size!=slen(names[i])+1||
            !bw_equal(q.value,names[i],q.size))
             return bw_fail(error,"FDT partition order/label changed");
         if(get(t,parts[i],"reg",&q)||!q.found||q.size!=8||
            bw_be32(q.value)!=offs[i]||bw_be32(q.value+4)!=sizes[i])
-            return bw_fail(error,"FDT layout mismatch (u-boot/others/tags/kernel/ubi)");
+            return bw_fail(error,"FDT layout mismatch (offset/size)");
+        if(count==9&&!readonly[i]&&(get(t,parts[i],"read-only",&q)||q.found))
+            return bw_fail(error,"F7015MV3 system partition is read-only");
         if(!enabled(t,parts[i],&q))return bw_fail(error,"disabled FDT partition");
         if(readonly[i]&&(get(t,parts[i],"read-only",&q)||!q.found||q.size))
             return bw_fail(error,"FDT omits protected read-only partition");
@@ -280,11 +301,15 @@ int bw_fdt_layout(const uint8_t *data,size_t length,uint32_t layout,char *error)
     if(open_tree(&t,data,length))
         return bw_fail(error,"invalid/ambiguous FDT partition tree");
     if(layout==BW_LAYOUT_SG350H)return sg350h(&t,error);
+    if(layout==BW_LAYOUT_F7015MV3)return f7015mv3(&t,error);
     return f7005(&t,error);
 }
 int bw_fdt_detect(const uint8_t *data,size_t length,uint32_t *layout) {
     char error[BW_ERROR_SIZE];
     if(!layout)return -1;
+    if(!bw_fdt_layout(data,length,BW_LAYOUT_F7015MV3,error)) {
+        *layout=BW_LAYOUT_F7015MV3;return 0;
+    }
     if(bw_fdt_layout(data,length,BW_LAYOUT_F7005,error))return -1;
     *layout=BW_LAYOUT_F7005;
     return 0;

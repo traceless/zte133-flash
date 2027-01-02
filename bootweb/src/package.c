@@ -215,6 +215,9 @@ static int validate(const void *v,size_t n,const char *base,uint32_t layout,stru
         if(m[1].len>0x1000000||m[3].len>li->root_capacity)
             return bw_fail(error,"image exceeds fixed partition capacity");
         if(kernel(p+m[1].off,m[1].len,error))return -1;
+        /* A separate DTB cannot vouch for the FIT actually booted. */
+        if(layout==BW_LAYOUT_F7015MV3&&m[2].len)
+            return bw_fail(error,"F7015MV3 requires only the embedded FIT DTB");
         if(!m[2].len) {
             /* Stock sysupgrade-tar.sh carries kernel+root only. For a FIT the
              * DTB is embedded in the kernel container; extract it so the same
@@ -227,8 +230,7 @@ static int validate(const void *v,size_t n,const char *base,uint32_t layout,stru
         }
         if(bw_fdt_layout(p+m[2].off,m[2].len,layout,error))return -1;
         /* No on-flash DTB slot: the DTB member (or the FIT's flat_dt image) is
-         * only the layout gate. Writes are root (whole 233 MiB ubi partition)
-         * and kernel (16 MiB @0x700000). */
+         * only the layout gate. Both write ranges come from the board table. */
         span(&r.writes[0],p,m[3],li->root_name,li->root_offset,li->root_capacity);
         span(&r.writes[1],p,m[1],"kernel",li->kernel_offset,li->kernel_capacity);r.count=2;
         if(r.root_generated) {

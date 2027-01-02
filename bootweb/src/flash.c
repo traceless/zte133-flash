@@ -25,6 +25,11 @@ static unsigned protected_regions(uint32_t layout,struct region r[4]) {
         r[2].offset=0xff00000;r[2].size=0x100000;      /* GN25L95_datas */
         return 3;
     }
+    if(layout==BW_LAYOUT_F7015MV3) {
+        r[0].offset=0;r[0].size=0x1700000;
+        r[1].offset=0xff00000;r[1].size=0x100000;
+        return 2;
+    }
     r[0].offset=0;r[0].size=0x700000;
     return 1;
 }
@@ -79,6 +84,8 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
     if(!li)return bw_fail(error,"unsupported partition layout id");
     if(!(p->capabilities&BW_CAP_NATIVE_LAYOUT))
         return bw_fail(error,"native layout gate is locked");
+    if(layout==BW_LAYOUT_F7015MV3&&!bw_base_known(layout,base))
+        return bw_fail(error,"unknown F7015MV3 fingerprint");
     if(bw_validate_runtime(data,n,layout,&r,error))return -1;
     if(r.root_generated) {
         size_t generated=0;

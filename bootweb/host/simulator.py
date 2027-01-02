@@ -78,6 +78,9 @@ class SparseNand:
     def writable(self, off, size):
         if self.self_slot and self.self_slot[0] <= off and off + size <= self.self_slot[0] + self.self_slot[1]:
             return True
+        if self.layout == "f7015mv3":
+            return (0x1700000 <= off and off + size <= 0x2700000 or
+                    0x2700000 <= off and off + size <= 0xff00000)
         if self.layout == "g7716":
             # Installer build: the stock partitions stay read-only; only the
             # bootweb slot above may be rewritten.

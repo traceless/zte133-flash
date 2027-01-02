@@ -12,6 +12,9 @@
  * service advertise can_factory_restore=false and the page hide those forms.
  * Secure boot validates 0x0..0x280000, so the fingerprint window is the first
  * read-only erase block and nothing may be written below the kernel. */
+static const char *const f7015mv3_devices[] = {
+    BW_FDT_F7015MV3, "zte,zxhn-f7015mv3", 0
+};
 static const char *const f7005_devices[] = {"zte,f7005mv3", 0};
 /* SG350H kernel1 is 32 MiB with 4 erase blocks reserved for bad-block growth;
  * bootweb writes only this slot, the 211 MiB UBI is left to initramfs. */
@@ -47,6 +50,15 @@ static const struct bw_layout_info table[BW_LAYOUT_COUNT] = {
      g7716_devices,
      0u, 0u, 0u,
      BW_UPDATE_SELF_ONLY, BW_PKG_SYSUPGRADE_UBI,
+     0x280000u, 0x20000u, 0u,
+     0x93000000u, 0x93000000u, BW_MAX_UPLOAD},
+    /* ZWRT zte_f7015mv3: keep 23 MiB OEM data and the final MiB for BBT. */
+    {BW_LAYOUT_F7015MV3, 0u, 0x20000u, BW_BASE_F7015MV3,
+     0u, 0x1700000u, 0x2700000u, 0xd800000u, 0, 0,
+     BW_BOARD_F7015MV3, "F7015MV3", BW_FDT_F7015MV3, "rootfs.ubi",
+     f7015mv3_devices,
+     0x1700000u, 0x1000000u, 0x1000000u,
+     BW_UPDATE_FULL, BW_PKG_SYSUPGRADE_UBI,
      0x280000u, 0x20000u, 0u,
      0x93000000u, 0x93000000u, BW_MAX_UPLOAD},
 };

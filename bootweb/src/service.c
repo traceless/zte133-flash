@@ -85,7 +85,7 @@ static void env_state(struct server *s,struct output *o) {
 }
 static void state(struct server *s,int fd,int code) {
     static const char *states[]={"idle","receiving","validating","ready","queued","writing","success","failed","cancelled"};
-    static const char *layouts[]={"f7005","sg350h","g7716"};
+    static const char *layouts[]={"f7005","sg350h","g7716","f7015mv3"};
     struct output o;unsigned i;const struct bw_layout_info *li;bw_zero(&o,sizeof(o));
     /* Report the board selected at runtime from the layout table. */
     li=bw_layout_info(s->task.layout);
@@ -93,7 +93,9 @@ static void state(struct server *s,int fd,int code) {
     append(&o,"\",\"board\":\"");append(&o,li?li->board:BW_BOARD_F7005);
     append(&o,"\",\"model\":\"");append(&o,li?li->model:BW_BOARD_F7005);
     append(&o,"\",\"mode\":\"native\",\"notice\":\"");
-    if(!s->base_known)
+    if(s->task.layout==BW_LAYOUT_F7015MV3)
+        append(&o,"F7015MV3 实验版，仅供内存验证，未启用闪存写入");
+    else if(!s->base_known)
         append(&o,"U-Boot 指纹不在已知白名单，继续刷机有风险，请自行判断");
     append(&o,"\",\"fingerprint_known\":");
     append(&o,s->base_known?"true":"false");
@@ -103,7 +105,7 @@ static void state(struct server *s,int fd,int code) {
     append(&o,"\",\"phase\":\"");append(&o,s->phase);append(&o,"\",\"done\":");number(&o,s->done);append(&o,",\"total\":");number(&o,s->total);
     append(&o,",\"upload_capacity\":");number(&o,(uint32_t)s->p->upload_capacity);
     /* The UBI stream is generated PEB by PEB while writing, so the package is
-     * only limited by the upload buffer; the 233 MiB root partition is larger. */
+     * only limited by the upload buffer; both supported UBI partitions are larger. */
     append(&o,",\"max_squashfs_package\":");number(&o,(uint32_t)s->p->upload_capacity);
     append(&o,",\"self_supported\":");
     append(&o,(s->p->self_erase&&s->p->self_write&&s->p->self_size)?"true":"false");
@@ -161,6 +163,7 @@ static int self_write(void *v,uint32_t off,const void *page) {
 static const char *self_prefix(const struct server *s) {
     switch(s->p->layout) {
     case BW_LAYOUT_SG350H:return "bootweb-sg350h";
+    case BW_LAYOUT_F7015MV3:return "bootweb-f7015mv3";
     case BW_LAYOUT_G7716:return "bootweb-g7716";
     default:return "bootweb-f7005";
     }
@@ -259,6 +262,15 @@ static void serve_one(struct server *s,int fast) {
             at+=(size_t)z;s->p->poll(s->p->context);
         }
         bw_copy(s->p->ramboot,head,8);
+        if(s->task.layout==BW_LAYOUT_F7015MV3) {
+            const uint8_t *dtb;size_t size;char error[BW_ERROR_SIZE]={0};
+            if(bw_fit_check(s->p->ramboot,total,error)||
+               bw_fit_dtb(s->p->ramboot,total,&dtb,&size,error)||
+               bw_fdt_layout(dtb,size,s->task.layout,error)) {
+                bw_zero(s->p->ramboot,8);
+                reject(s,fd,error);goto close;
+            }
+        }
         s->ram_len=total;bw_sha256(s->p->ramboot,total,s->ram_sha);s->ram_ready=1;
         {struct output o;bw_zero(&o,sizeof(o));
          append(&o,"{\"ramboot\":true,\"addr\":\"");
@@ -380,6 +392,7 @@ int bw_serve(struct bw_platform *p) {
      * service, but state() exposes a warning and the user decides whether to
      * flash. */
     s.base_known=(uint32_t)bw_base_known(p->layout,base);
+    if(p->layout==BW_LAYOUT_F7015MV3&&!s.base_known)return -1;
     if(bw_task_init(&s.task,p->upload,p->upload_capacity,base,p->layout,p->token))return -1;    s.writer.context=&s;s.writer.capabilities=p->nand.capabilities;s.writer.is_bad=bad;s.writer.read=read_nand;
     s.writer.erase=erase;s.writer.write_page=write_page;s.writer.verify_boot=verify_boot;s.writer.watchdog=watchdog;s.writer.progress=report_progress;
     bw_zero(&s.env,sizeof(s.env));s.env.needs_repair=1;

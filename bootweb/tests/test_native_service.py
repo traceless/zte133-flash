@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from host.platform import ACCEPT, CLOSE, INIT, LISTEN, NOW, POLL, RECV, SEND, Platform
 from host.core import ERASE, WRITE, LAYOUTS
 from host.simulator import SparseNand
-from fixtures import F7005_PREFIX, nand_seed, nand_seed_g7716, sys_parts_f7005, system
+from fixtures import fit, fdt_f7005, fdt_f7015mv3, F7005_PREFIX, nand_seed, nand_seed_g7716, sys_parts_f7005, system
 
 SELF_SLOT, SELF_SIZE = 0x4C0000, 0x40000
 
@@ -361,7 +361,8 @@ class NativeServiceTests(unittest.TestCase):
         reply = transport.responses[0]
         self.assertEqual(reply["status"], 200)
         self.assertTrue(reply["body"]["ramboot"])
-        self.assertEqual(reply["body"]["addr"], "0x%08x" % C.addressof(transport.ramboot))
+        # hexword serializes a uint32_t, even with a 64-bit host pointer.
+        self.assertEqual(reply["body"]["addr"], "0x%08x" % (C.addressof(transport.ramboot) & 0xffffffff))
         self.assertEqual(reply["body"]["bytes"], 0x100)
         self.assertEqual(reply["body"]["sha256"], hashlib.sha256(fit).hexdigest())
         self.assertEqual(transport.ramboot.raw[:0x100], fit)
@@ -376,6 +377,35 @@ class NativeServiceTests(unittest.TestCase):
         self.assertIn("bad magic", transport.responses[0]["body"]["error"])
         self.assertEqual(transport.ramboot.raw[:8], b"\0" * 8)
         self.assertEqual(transport.responses[1]["status"], 200)
+
+    def test_f7015mv3_ramboot(self):
+        transport = MemoryHTTP(self.lib, layout="f7015mv3", boot=b"M" * 0x200000)
+        image = fit(dtb=fdt_f7015mv3())
+        transport.add("POST", "/api/ramboot", image)
+        self.assertEqual(transport.run(), 0)
+        self.assertEqual(transport.responses[0]["status"], 200)
+        self.assertEqual(transport.ramboot.raw[:len(image)], image)
+        self.assertFalse(transport.nand.events)
+
+    def test_f7015mv3_read_only_probe(self):
+        transport = MemoryHTTP(self.lib, layout="f7015mv3", boot=b"M" * 0x200000)
+        transport.add("GET", "/api/state")
+        self.assertEqual(transport.run(), 0)
+        state = transport.responses[0]["body"]
+        self.assertEqual(state["board"], "zte_f7015mv3")
+        self.assertEqual(state["layout"], "f7015mv3")
+        self.assertTrue(state["fingerprint_known"])
+        self.assertFalse(state["can_confirm"])
+        self.assertFalse(state["self_supported"])
+        wrong = MemoryHTTP(self.lib, layout="f7015mv3", boot=b"M" * 0x200000)
+        wrong.add("POST", "/api/ramboot", fit(dtb=fdt_f7005()))
+        self.assertEqual(wrong.run(), 0)
+        self.assertEqual(wrong.responses[0]["status"], 409)
+        self.assertEqual(wrong.ramboot.raw[:8], bytes(8))
+        other = MemoryHTTP(self.lib, layout="f7015mv3", boot=nand_seed())
+        other.add("GET", "/api/state")
+        self.assertNotEqual(other.run(), 0)
+        self.assertFalse(other.responses)
 
     def test_g7716_installer_exposes_only_the_bootweb_slot(self):
         # Layout 2 keeps every stock partition read-only: the state drops the

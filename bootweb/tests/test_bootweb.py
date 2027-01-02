@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 from host.core import Core, EnvStatus, LAYOUTS, Result, SelfPort, Task, ValidationError
 from host.simulator import SparseNand
 from fixtures import (BOARD, F7005_BOARD, F7005_PREFIX, PREFIX, SG350H_BOARD,
-                      SG350H_PREFIX, UBI_BOOTARGS, boot, fdt_f7005, fit, meta,
+                      SG350H_PREFIX, UBI_BOOTARGS, boot, fdt_f7005, fdt_f7015mv3, fit, meta,
                       nand_seed, nand_seed_f7005, nand_seed_sg350h, root,
                       sg350h_initramfs, sg350h_slot, squashfs, sys_parts_f7005, system, tar,
                       trailer, ubi, uimage)
@@ -105,7 +105,7 @@ class ValidatorTests(unittest.TestCase):
                 self.reject(system(p), "FDT")
         # Layout 1 is SG350H, layout 2 the G7716V6 installer; every id outside
         # the compiled table fails closed.
-        for layout in (3, 4, 5, 0xffffffff):
+        for layout in (len(LAYOUTS), len(LAYOUTS)+1, 0xffffffff):
             rc, message = self.raw(system(), layout)
             self.assertNotEqual(rc, 0, layout)
             self.assertIn("unsupported partition layout id", message)
@@ -228,6 +228,56 @@ class EngineHarness:
                                        C.byref(nand.port), scratch, len(scratch), ubi, len(ubi), error)
         self.assertEqual(nand.errors, [])
         return rc, error.value.decode()
+
+
+class F7015MV3Tests(EngineHarness, unittest.TestCase):
+    layout = "f7015mv3"
+
+    def package(self, **kwargs):
+        dtb = fdt_f7015mv3(**kwargs)
+        board = "zte_f7015mv3"
+        return system({"CONTROL": b"BOARD=zte_f7015mv3\n",
+                       "kernel": fit(dtb=dtb), "root": squashfs()},
+                      prefix="sysupgrade-" + board,
+                      metadata=meta(board=board, devices=("zte,f7015mv3", "zte,zxhn-f7015mv3")))
+
+    def test_f7015_partition_limits(self):
+        data = self.package()
+        r = self.core.validate(data, layout=self.layout)
+        self.assertEqual([(w.offset, w.capacity) for w in r.writes[:r.count]],
+                         [(39 << 20, 216 << 20), (23 << 20, 16 << 20)])
+        nand = SparseNand(b"M" * 0x200000, layout=self.layout)
+        self.assertEqual(self.execute(data, nand, self.layout), (0, ""))
+        erased = {off for action, off in nand.events if action == "erase"}
+        self.assertEqual(erased, set(range(23 << 20, 255 << 20, 0x20000)))
+        self.assertTrue(all(23 << 20 <= off < 255 << 20 for _, off in nand.events))
+
+    def test_reject_cross_flash(self):
+        with self.assertRaises(ValidationError):
+            self.core.validate(system(), layout=self.layout)
+        with self.assertRaises(ValidationError):
+            self.core.validate(self.package(), layout="f7005")
+        nand = SparseNand(nand_seed(), layout=self.layout)
+        rc, error = self.execute(self.package(), nand, self.layout)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("fingerprint", error)
+        self.assertFalse(nand.events)
+
+    def test_reject_changed_geometry(self):
+        for options in (dict(readonly=False), dict(mtd_alias=True),
+                        dict(changes={"kernel": (7 << 20, 16 << 20)}),
+                        dict(changes={"ubi": (39 << 20, 217 << 20)}),
+                        dict(labels={"bbt_reserved": "free"})):
+            with self.subTest(options=options), self.assertRaisesRegex(ValidationError, "FDT"):
+                self.core.validate(self.package(**options), layout=self.layout)
+
+    def test_bbt_read_error_stops_before_erase(self):
+        nand = SparseNand(b"M" * 0x200000, layout=self.layout)
+        nand.fail_read.add(255 << 20)
+        rc, error = self.execute(self.package(), nand, self.layout)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("protected", error)
+        self.assertFalse(nand.events)
 
 
 class EnvTests(EngineHarness, unittest.TestCase):

@@ -2,6 +2,8 @@
 
 这是独立的轻量恢复程序开发版本，不是可刷 U-Boot。
 
+**F7015MV3 移动版（vid=2）仅支持离线测试和实验性只读 RAM 构建**。[适配说明](docs/F7015MV3.md)列出了已验证范围和真机验证缺口。禁止套用 F7005MV3 的安装脚本。
+
 已实现单页前端、无操作系统的 HTTP 服务、lwIP TCP 桥、更新包校验、固定目标 NAND 擦写引擎、单任务状态机和离线工具。
 
 默认构建仍链接 `adapter/vendor_unverified.c`，始终拒绝启动。F7005MV3 的 RAM 构建（`adapter/vendor_ram.c`，需 `--vendor-ram`）在运行时发现 MTD/以太网结构；`--vendor-write` 额外开放 kernel+root 写入。只有这类 F7005 构建产物才允许刷入，其余构建仍是未适配占位。

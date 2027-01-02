@@ -84,7 +84,14 @@
 #else
 /* The F7005 vendor U-Boot 2021.01 (2024-05-16) reports relocaddr=0x9F6A7000
  * with reloc off=0x1D6A7000, i.e. link base 0x82000000. */
+#ifdef BW_F7015MV3
+#if BW_VENDOR_WRITE_ENABLE || BW_F7005_WRITE_TEST
+#error "F7015MV3 vendor callbacks have not been verified on hardware"
+#endif
+#define BW_LAYOUT_ID      BW_LAYOUT_F7015MV3
+#else
 #define BW_LAYOUT_ID      BW_LAYOUT_F7005
+#endif
 #define BW_UB_LINK_BASE   0x82000000ull
 /* The buffer holds the uploaded package for validation; bw_execute() streams
  * the generated rootfs.ubi PEB by PEB from it, so it is not a second image.

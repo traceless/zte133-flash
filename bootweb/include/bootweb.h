@@ -10,11 +10,19 @@
 #define BW_API __attribute__((visibility("default")))
 #endif
 
-/* F7005MV3, SG350H and the G7716V6 installer are built from this tree. New
+/* F7005MV3, F7015MV3, SG350H and the G7716V6 installer share this tree. New
  * models must add a layout id, a table entry in layout.c, an FDT validator and
  * their own adapter constants; nothing below assumes a board's offsets outside
  * the table. G7716V6 keeps every stock partition read-only and only maintains
  * the bootweb slot in "others", so its update mode is SELF_ONLY. */
+#define BW_BOARD_F7015MV3 "zte_f7015mv3"
+#define BW_FDT_F7015MV3 "zte,f7015mv3"
+/* F7015MV3 vid=2, V2.0.0P1N19. First 128 KiB, distinct from F7005 N19. */
+#ifdef BW_TEST_BASE_F7015MV3
+#define BW_BASE_F7015MV3 BW_TEST_BASE_F7015MV3
+#else
+#define BW_BASE_F7015MV3 "44f51dc8b56efcce92a5c336bf302fd967be74a15186f88a26d51aa35f08cef6"
+#endif
 #define BW_BOARD_F7005 "zte_f7005mv3"
 #define BW_BOARD_SG350H "star_sg350h"
 #define BW_BOARD_G7716 "zte_g7716v6"
@@ -76,7 +84,7 @@
  * partitions plus the optional "whole flash" aggregate node. SG350H has 7.
  * New models append an enum value and a matching table entry. */
 enum bw_layout { BW_LAYOUT_F7005 = 0, BW_LAYOUT_SG350H = 1, BW_LAYOUT_G7716 = 2,
-                 BW_LAYOUT_COUNT = 3 };
+                 BW_LAYOUT_F7015MV3 = 3, BW_LAYOUT_COUNT = 4 };
 /* SELF_ONLY installs nothing but bootweb's own slot: package validation and
  * /api/upload reject every firmware image while the page keeps working. */
 enum bw_update_mode { BW_UPDATE_FULL = 0, BW_UPDATE_INITRAMFS_STAGE = 1,
