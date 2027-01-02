@@ -482,7 +482,7 @@ static void bw_ramboot_clear(void) {
      * boot command's `bootm 0x88000000` fail so the stock boot path runs. */
     *(volatile uint32_t *)(uintptr_t)BW_RAMBOOT_ADDR = 0;
 }
-#ifdef BW_G7716
+#if defined(BW_G7716) || defined(BW_F7015MV3)
 /* The zxboot register handoff was measured on F7005MV3 only. G7716V6 runs
  * `... ; zxboot` as its fallback, so bootweb never needs to replay it; doing
  * nothing is safer than copying registers that may differ on this unit. */
@@ -551,8 +551,9 @@ static int bw_entry_body(int argc,char *const argv[]) {
         bw_led_phy_init();            /* LAN1 is only claimed once in service */
         bw_led_service_ready();       /* 3 short blinks, then steady on */
     }
-#ifdef BW_G7716
-    /* The Reset key and the LAN4 window lamp are measured; only the zxboot
+#if defined(BW_G7716) || defined(BW_F7015MV3)
+    /* F7015MV3 also returns directly for stock zxboot fallback.
+     * G7716V6: The Reset key and the LAN4 window lamp are measured; only the zxboot
      * register handoff is not. A boot without the key returns to U-Boot
      * before touching NAND, the network stack or any board register. */
     if(!gate) { bw_ramboot_clear(); bw_gate_puts("[bootweb] normal boot: returning\r\n"); return 0; }

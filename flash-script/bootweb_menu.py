@@ -171,7 +171,7 @@ def wait_port(host, port, timeout):
 def model_hint(t) -> str:
     """取机型串：OpenWrt 有 compatible/model，原厂只有 hostname 带机型。
 
-    这串只用于打印和标签判不出时的兜底，不参与“能不能写”的判断。"""
+    F7015MV3 只用于拒绝安装，其余机型串只作提示。"""
     out = t.run(
         "cat /proc/device-tree/compatible 2>/dev/null | tr '\\0' ' '; echo; "
         "cat /proc/device-tree/model 2>/dev/null; echo; "
@@ -227,6 +227,8 @@ def require_installable():
 
 
 def step1():
+    global S
+    S = State()  # 重查失败时不能保留上一次的写入资格。
     print(f"\n== 1 自检 / 巡检（{BOARD.name}） ==")
     img = find_one(BOARD.image_candidates())
     if img and img.is_file():
@@ -255,6 +257,9 @@ def step1():
         hint = model_hint(d.t)
         print(f"机型串: {hint or '<空>'}")
 
+        if boards.is_f7015(hint):
+            print("!! F7015MV3 仅支持 RAM 测试，禁止按其他机型安装。")
+            return
         detected = boards.detect(r["label"] for r in rows)
         if detected is None:
             detected = boards.detect_by_name(hint)
@@ -330,6 +335,10 @@ def step1():
             region_md5 = read_md5(d.t, boot_dev, boot_off, BOARD.bootweb_len)
             fp = read_sha256(d.t, ub_dev, ub_off, BOARD.fp_size)
 
+        if boards.is_f7015(hint, fp):
+            S = State()
+            print("!! F7015MV3 N19 指纹，禁止按其他机型安装。")
+            return
         expected_md5 = ""
         if S.bootweb_img:
             expected_md5 = hashlib.md5(
@@ -414,7 +423,11 @@ def _check_image(p):
         print(f"!! 镜像 {size} B 超过 bootweb 区 {BOARD.bootweb_len} B")
         return None
     with open(p, "rb") as f:
-        magic = f.read(4)
+        header = f.read(64)
+        magic = header[:4]
+        if boards.is_f7015(header[32:64].decode("ascii", "ignore")):
+            print("!! F7015MV3 内存测试镜像禁止安装。")
+            return None
     if magic != UIMAGE_MAGIC:
         print(f"!! 不是 legacy uImage（magic={magic.hex()}）；"
               "请用 bootweb-*.img，不要用裸 .bin")
@@ -750,6 +763,9 @@ def menu():
             return
         if c == "q":
             return
+        if c in ("3", "4", "5") and not S.probed:
+            print("!! 请先成功完成第 1 步自检。")
+            continue
         if c in ACTIONS:
             try:
                 ACTIONS[c]()
