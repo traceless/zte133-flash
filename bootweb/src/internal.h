@@ -52,6 +52,6 @@ int bw_fdt_layout(const uint8_t *, size_t, uint32_t, char *);
 int bw_fit_check(const uint8_t *, size_t, char *);
 int bw_fit_dtb(const uint8_t *, size_t, const uint8_t **, size_t *, char *);
 /* Maps a partition DTB to its layout id; fails closed unless it validates
- * against a table compiled into this build (today only F7005MV3). */
+ * against a table compiled into this build (F7005MV3 or F7015MV3). */
 int bw_fdt_detect(const uint8_t *, size_t, uint32_t *);
 #endif

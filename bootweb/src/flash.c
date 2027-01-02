@@ -25,6 +25,11 @@ static unsigned protected_regions(uint32_t layout,struct region r[4]) {
         r[2].offset=0xff00000;r[2].size=0x100000;      /* GN25L95_datas */
         return 3;
     }
+    if(layout==BW_LAYOUT_F7015MV3) {
+        r[0].offset=0;r[0].size=0x1700000;
+        r[1].offset=0xff00000;r[1].size=0x100000;
+        return 2;
+    }
     r[0].offset=0;r[0].size=0x700000;
     return 1;
 }
@@ -79,6 +84,10 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
     if(!li)return bw_fail(error,"unsupported partition layout id");
     if(!(p->capabilities&BW_CAP_NATIVE_LAYOUT))
         return bw_fail(error,"native layout gate is locked");
+    if(layout==BW_LAYOUT_F7015MV3&&!bw_base_known(layout,base))
+        return bw_fail(error,"unknown F7015MV3 fingerprint");
+    if(layout==BW_LAYOUT_F7015MV3&&!(p->capabilities&BW_CAP_KERNEL_WRITE))
+        return bw_fail(error,"F7015MV3 kernel writes are disabled");
     if(bw_validate_runtime(data,n,layout,&r,error))return -1;
     if(r.root_generated) {
         size_t generated=0;
@@ -114,6 +123,8 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
         for(off=s->offset;off<s->offset+s->capacity;off+=BW_ERASE_SIZE) {
             int b;kick(p);b=p->is_bad(p->context,off);
             if(b<0||b>1)return bw_fail(error,"bad-block query failed");
+            if(layout==BW_LAYOUT_F7015MV3&&b)
+                return bw_fail(error,"N19 direct flash requires a bad-block-free target");
             bad[off/BW_ERASE_SIZE]=(uint8_t)b;if(!b)available+=BW_ERASE_SIZE;
         }
         if(s->length>available)return bw_fail(error,"not enough good NAND blocks in fixed partition");
@@ -125,7 +136,7 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
         progress(p,"erase",0,s->capacity);
         for(off=s->offset;off<s->offset+s->capacity;off+=BW_ERASE_SIZE) {
             int b=live_bad(p,off,bad);
-            if(b<0) {bw_fail(error,"bad-block query failed before erase");goto audit;}
+            if(b<0||(layout==BW_LAYOUT_F7015MV3&&b)) {bw_fail(error,"bad-block query failed before erase");goto audit;}
             if(!b) {
                 if(!allowed(s,off,BW_ERASE_SIZE,li)) {
                     bw_fail(error,"erase outside the allowed flash window");goto audit;
@@ -135,6 +146,9 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
                      * PEBs so skipping is safe there, but a linear image
                      * (kernel) would land at the wrong offset, so abort
                      * instead of reporting a false success. */
+                    if(layout==BW_LAYOUT_F7015MV3) {
+                        bw_fail(error,"N19 erase failed; refusing to skip a block");goto audit;
+                    }
                     if(!stream) {
                         bw_fail(error,"NAND erase failed in a linear span; refusing to shift the image");goto audit;
                     }
@@ -153,7 +167,7 @@ int bw_execute(const void *v,size_t n,const char *base,uint32_t layout,const str
         if(stream)bw_hash_init(&h); /* expected digest of the generated stream */
         for(off=s->offset;off<s->offset+s->capacity&&done<s->length;off+=BW_ERASE_SIZE) {
             int b=live_bad(p,off,bad);
-            if(b<0) {bw_fail(error,"bad-block query failed before write");goto audit;}
+            if(b<0||(layout==BW_LAYOUT_F7015MV3&&b)) {bw_fail(error,"bad-block query failed before write");goto audit;}
             if(b) {
                 if(!enough_good_blocks(s,bad,done)) {
                     bw_fail(error,"new bad blocks leave insufficient good NAND capacity");goto audit;

@@ -2,6 +2,8 @@
 
 这是独立的轻量恢复程序开发版本，不是可刷 U-Boot。
 
+**F7015MV3 移动版 N19（vid=2）** 支持只读 RAM 构建和[实验性网页直刷](../flash-script/f7015mv3/README.md)。一台已装 ZWRT 的 N19 样机通过网页接口完成同版重刷、回读和重启。原厂首次安装直刷版仍待验证。[适配说明](docs/F7015MV3.md)列出了已验证范围和真机验证缺口。禁止套用 F7005MV3 的安装脚本。
+
 已实现单页前端、无操作系统的 HTTP 服务、lwIP TCP 桥、更新包校验、固定目标 NAND 擦写引擎、单任务状态机和离线工具。
 
 默认构建仍链接 `adapter/vendor_unverified.c`，始终拒绝启动。F7005MV3 的 RAM 构建（`adapter/vendor_ram.c`，需 `--vendor-ram`）在运行时发现 MTD/以太网结构；`--vendor-write` 额外开放 kernel+root 写入。只有这类 F7005 构建产物才允许刷入，其余构建仍是未适配占位。

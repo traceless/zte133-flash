@@ -103,7 +103,7 @@ F7005MV3 = Board(
     env_size=0x20000,
     fp_off=0x0,
     fp_size=0x20000,
-    image_globs=("bootweb-f7005-ubi.img", "bootweb-f7005*.img", "bootweb*.img"),
+    image_globs=("bootweb-f7005-ubi.img", "bootweb-f7005*.img"),
     bases=(
         "becab8d8baae720bfd80600863f9272bf2431632aa5245935bc27df861539ae0",  # N19
         "8b8a9c40d6a3834b01900cb551d4c5194e27b226f6a9fb6ed9dee474ae7b4940",  # N22
@@ -209,9 +209,16 @@ ALIASES = {
 }
 
 # /proc/mtd label 特征：用于未显式指定机型时自动判断。
-# 注意：原厂 F7005MV3（15 个分区）与 G7716V6 都含 u-boot/others/kernel1/rootfs1，
-# 单看这些标签无法区分；G7716V6 独有 256 MiB 的 whole flash 整片视图（mtd0），
-# F7005MV3 的原厂布局和 ImmortalWrt 5 分区布局都没有该节点。
+# F7015MV3 和部分 F7005MV3 原厂系统都有 whole flash 和 parameter tags。
+# F7015MV3 由专用菜单处理，不注册为通用安装目标。
+F7015_N19 = "44f51dc8b56efcce92a5c336bf302fd967be74a15186f88a26d51aa35f08cef6"
+
+
+def is_f7015(hint: str, fingerprint: str = "") -> bool:
+    return ("f7015mv3" in (hint or "").lower()
+            or (fingerprint or "").lower() == F7015_N19)
+
+
 DETECT = {
     "sg350h": ("boot", "kernel1", "ubiconcat0", "GN25L95_datas"),
     "g7716v6": ("whole flash", "u-boot", "others", "kernel1", "rootfs1"),
@@ -234,9 +241,9 @@ def detect(labels) -> "Board | None":
     # SG350H 独有 ubiconcat0/boot 节点，先排除，避免 kernel1/others 规则误命中。
     if {"boot", "ubiconcat0"} <= have:
         return SG350H
-    # F7005MV3：原厂 15 分区（kernel1/rootfs1）与 ImmortalWrt 5 分区（kernel/ubi）
-    # 都带 parameter tags，用它作为正向证据，并放在 G7716V6 之前优先命中。
-    # 代价：G7716V6 若也带 parameter tags 会被判成 F7005MV3，需人工按指纹确认。
+    if {"u-boot", "others", "parameter tags"} <= have and (
+            "whole flash" in have or "middle" in have):
+        return None
     if {"u-boot", "others", "parameter tags"} <= have:
         return F7005MV3
     # G7716V6：whole flash + kernel1/rootfs1，且没有 kernel/ubi 节点。

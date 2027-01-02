@@ -1,5 +1,8 @@
 # ZTE ZXHN F7005MV3 — ImmortalWrt 免拆刷机
 
+> [F7015MV3 移动版 N19 专用说明](flash-script/f7015mv3/README.md) · 一台已装 ZWRT 的 N19 样机通过 BootWeb 网页接口直刷实测，仍属实验功能，请勿套用 F7005 的镜像或安装步骤。
+> 在仓库根目录运行 `python3 flash-script/f7015_stock.py` 进入中文菜单，可自动备份、预检和安装 BootWeb。需 Python 3.11+ 和已授权的原厂 root Telnet。新菜单和原厂首次安装直刷版仍待实机验证。
+
 本仓库记录 ZTE ZXHN F7005MV3（ZX279133，ARM64）刷入 ImmortalWrt 的完整方案、脚本和实机验证记录。
 
 目前分三层：
@@ -226,7 +229,7 @@ python3 bootweb_menu.py   # 先选机型，再选原厂 telnet / OpenWrt SSH
 | 步骤 | 内容 | 说明 |
 | --- | --- | --- |
 | 1 | 自检 / 巡检 | 检查本地镜像、`/proc/mtd`、机型是否匹配、bootweb 区、U-Boot 指纹 |
-| 2 | 备份 env / 指纹 | F7005/G7716 备份 env 二进制块；SG350H 备份 `printenv` 文本；计算 u-boot 指纹；选择 `1`（已有全片备份）或 `2`（接受风险） |
+| 2 | 备份 | F7005MV3 原厂 Telnet 自动备份整片、env 并核对 U-Boot，失败则停止。其他环境仍走原有 env / 指纹流程 |
 | 3 | 写 bootweb | F7005/G7716：擦 `0x4C0000` 起 256 KiB（F7005 5 分区走 kexec）；SG350H：不写，拦截并提示 U-Boot TFTP（`0x47C0000`，kexec 不可用）；均回读校验 |
 | 4 | 写 env 引导参数 | F7005/G7716 写 `bootcmd`/`bootweb`（G7716 的最小行带 `zxboot` 兜底）；SG350H 生成 `bootweb`/`bootkernel`/`bootcmd`/`saveenv` 命令 |
 | 5 | 重启进 bootweb | 设备重启、LAN 灯亮起时按住 Reset 3-4 秒；电脑设 `192.168.9.2/24`，等待 `192.168.9.1:80` |
@@ -314,12 +317,14 @@ mtdrw <erase|write|read|info> <dev> [off] [len] [file]
 | 写 bootcmd 后、bootweb 刷机前 | `bootweb_env.py restore back/env.orig.*.bin --write --i-have-ttl`，或 `set-bootcmd --value zxboot`；SG350H 在 U-Boot 用 `setenv bootcmd zxboot; saveenv` |
 | bootweb 写入 root/kernel 之后 | TTL/编程器 + 原厂全片备份 |
 
-脚本只备份 env 和计算 u-boot 指纹，**不自动做 256 MiB 全片备份**。如 initramfs 的 SSH 可用，可在刷机前拉取：
+### F7005MV3 原厂 Telnet 自动备份
 
-```bash
-ssh root@192.168.1.1 'dd if=/dev/mtd0 bs=64k' > back/mtd0.orig.bin
-ls -l back/mtd0.orig.bin      # 应为 268435456
-```
+在仓库根目录运行 `python3 flash-script/bootweb_menu.py`，选择 **F7005MV3 → 原厂 Telnet → 1 自检 → 2 自动整片备份**。仅做备份时，完成后按 q 退出。第 2 步不会擦写闪存或重启。后续安装前不要换机。
+
+- 仅适用于已授权的原厂 root Telnet、内置 N19/N22 指纹和 `mtd0` 为 256 MiB `whole flash` 的原厂布局。要求 128 KiB 擦除块、2 KiB 页，无坏块或 ECC 失败。原厂名称不符、预检或备份失败时停止。不要用 F7015MV3 的安装脚本。
+- 断开光纤，隔离直连 LAN1。电脑 192.168.1.100/24，设备 192.168.1.1。需要设备端 curl、sha256sum、/tmp 至少 8 MiB 和电脑至少 264 MiB 可用空间。Telnet 和 HTTP 为明文，需允许设备连接电脑临时端口。
+- 每次新建独立目录，默认在用户主目录的 `BootWeb-backups` 下。分 64 块传输，每块 4 MiB，比对 SHA256 并整片落盘回读。保存 `flash.bin` 与 `SHA256SUMS`，再核对环境块与 U-Boot 前 3 MiB。请另存到安全位置，不要公开备份或将 `.partial` 当作完整备份。在线读取期间不要修改设备配置。
+- F7005MV3 三份 N19 备份及一份 F7015MV3 备份通过本地 HTTP 回环模拟测试。新流程尚未在原厂设备实测，N22 未用真机备份验证。OpenWrt / ZWRT 上 `mtd0` 可能只是 U-Boot，原有 SSH 菜单不提供原厂整片备份。
 
 ## 已验证 / 未验证
 

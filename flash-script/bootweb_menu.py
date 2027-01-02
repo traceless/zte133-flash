@@ -5,7 +5,8 @@
 前提：原厂 telnet 可用，或 OpenWrt SSH 可用，设备处于原厂或 bootweb 缺失状态。
 作用：自检 → 备份 env/指纹 → 写 bootweb → 写 env 引导参数 → 重启进 bootweb。
 
-机型差异全部在 boards.py：
+F7015MV3 N19 进入独立原厂菜单，需要 Python 3.11+。
+其他机型的差异在 boards.py：
   f7005mv3  原厂 telnet / OpenWrt SSH；有 whole flash 时按绝对偏移写，
             无 whole flash（5 分区）时走 kexec 诊断内核；env 由 Linux 写。
   sg350h    原厂 telnet（admin 登录后 su root）直接写 others 尾部 0x5C0000；
@@ -93,13 +94,16 @@ class Device:
                 self.http.terminate()
 
 
-def select_board() -> Board:
+def select_board() -> Board | None:
     print("\n机型：")
     items = list(BOARDS.values())
     for i, b in enumerate(items, 1):
         print(f" [{i}] {b.name}（{b.key}）")
+    print(f" [{len(items)+1}] F7015MV3 移动版 N19（原厂专用菜单）")
     while True:
-        c = input(f"选择 [1-{len(items)}]（回车={items[0].name}）: ").strip()
+        c = input(f"选择 [1-{len(items)+1}]（回车={items[0].name}）: ").strip()
+        if c == str(len(items)+1):
+            return None
         if not c:
             return items[0]
         if c.isdigit() and 1 <= int(c) <= len(items):
@@ -171,7 +175,7 @@ def wait_port(host, port, timeout):
 def model_hint(t) -> str:
     """取机型串：OpenWrt 有 compatible/model，原厂只有 hostname 带机型。
 
-    这串只用于打印和标签判不出时的兜底，不参与“能不能写”的判断。"""
+    F7015MV3 只用于拒绝安装，其余机型串只作提示。"""
     out = t.run(
         "cat /proc/device-tree/compatible 2>/dev/null | tr '\\0' ' '; echo; "
         "cat /proc/device-tree/model 2>/dev/null; echo; "
@@ -227,6 +231,8 @@ def require_installable():
 
 
 def step1():
+    global S
+    S = State()  # 重查失败时不能保留上一次的写入资格。
     print(f"\n== 1 自检 / 巡检（{BOARD.name}） ==")
     img = find_one(BOARD.image_candidates())
     if img and img.is_file():
@@ -255,6 +261,9 @@ def step1():
         hint = model_hint(d.t)
         print(f"机型串: {hint or '<空>'}")
 
+        if boards.is_f7015(hint):
+            print("!! F7015MV3 请使用 f7015_stock.py 预检，禁止按其他机型安装。")
+            return
         detected = boards.detect(r["label"] for r in rows)
         if detected is None:
             detected = boards.detect_by_name(hint)
@@ -330,6 +339,10 @@ def step1():
             region_md5 = read_md5(d.t, boot_dev, boot_off, BOARD.bootweb_len)
             fp = read_sha256(d.t, ub_dev, ub_off, BOARD.fp_size)
 
+        if boards.is_f7015(hint, fp):
+            S = State()
+            print("!! F7015MV3 N19 指纹，禁止按其他机型安装。")
+            return
         expected_md5 = ""
         if S.bootweb_img:
             expected_md5 = hashlib.md5(
@@ -348,13 +361,36 @@ def step1():
         d.close()
 
 
+def stock_f7005():
+    return BOARD.key == "f7005mv3" and S.kind == "stock"
+
+
 def step2():
-    print(f"\n== 2 备份 env / 指纹（{BOARD.name}） ==")
+    S.backed_up = False
+    if BOARD.key == "f7005mv3" and not S.probed:
+        print("请先完成第 1 步自检。")
+        return
+    if stock_f7005():
+        if CONN != "telnet":
+            print("原厂整片备份需要选择 Telnet。")
+            return
+        print("将备份 256 MiB 原厂 NAND。请隔离直连，备份含设备私密信息，请勿公开。")
+        default = Path.home() / "BootWeb-backups"
+        root = input(f"备份保存目录 [回车使用 {default}]：").strip() or default
+    print(f"\n== 2 备份（{BOARD.name}） ==")
     # 只读操作，OpenWrt 下即使 others 只读也应允许备份。
     d = Device(BOARD)
     try:
+        if stock_f7005():
+            from stock_backup import backup
+            full, _ = backup(d.t, root, "F7005MV3")
         if BOARD.env_mode == "linux":
             blob, pairs, endian = read_env_block(d.t, BOARD)
+            if stock_f7005():
+                with full.open("rb") as f:
+                    f.seek(BOARD.env_off)
+                    if f.read(BOARD.env_size) != blob:
+                        raise RuntimeError("整片备份与现场环境块不一致，已停止")
             cur = next((v.decode("latin1") for k, v in pairs if k == b"bootcmd"), "<none>")
             print(f"当前 bootcmd: {cur}")
             if S.kind == "stock" and cur != "zxboot":
@@ -395,9 +431,18 @@ def step2():
         else:
             whole = require_whole(d.t)
             ub_dev, ub_len = whole["dev"], 0x300000
-        print("u-boot 3 MiB 指纹:", read_md5(d.t, ub_dev, 0, ub_len))
+        uboot_md5 = read_md5(d.t, ub_dev, 0, ub_len)
+        print("u-boot 3 MiB 指纹:", uboot_md5)
+        if stock_f7005():
+            with full.open("rb") as f:
+                if hashlib.md5(f.read(ub_len)).hexdigest() != uboot_md5:
+                    raise RuntimeError("U-Boot 回读与整片备份不符，已停止")
     finally:
         d.close()
+    if stock_f7005():
+        S.backed_up = True
+        print("整片备份与环境块核对通过。只需备份可输入 q 退出。")
+        return
     print("\n注意：以上只是 env 备份 + u-boot 指纹，不是全片备份。")
     print("  1 = 我已经有可用的全片备份")
     print("  2 = 没有全片备份，接受风险继续")
@@ -414,7 +459,11 @@ def _check_image(p):
         print(f"!! 镜像 {size} B 超过 bootweb 区 {BOARD.bootweb_len} B")
         return None
     with open(p, "rb") as f:
-        magic = f.read(4)
+        header = f.read(64)
+        magic = header[:4]
+        if boards.is_f7015(header[32:64].decode("ascii", "ignore")):
+            print("!! F7015MV3 镜像禁止通过其他机型菜单安装。")
+            return None
     if magic != UIMAGE_MAGIC:
         print(f"!! 不是 legacy uImage（magic={magic.hex()}）；"
               "请用 bootweb-*.img，不要用裸 .bin")
@@ -576,6 +625,9 @@ def step4_fw_setenv() -> bool:
 
 
 def step4():
+    if stock_f7005() and not (S.backed_up and S.bootweb):
+        print("请先完成第 2 步整片备份和第 3 步 BootWeb 安装。")
+        return
     print(f"\n== 4 写 env 引导参数（{BOARD.name}） ==")
     # U-Boot 模式只生成命令，不依赖 Linux 侧分区可写。
     if BOARD.env_mode == "linux" and not require_installable():
@@ -720,7 +772,11 @@ def menu():
     global BOARD
     print("bootweb bootstrap 菜单")
     try:
-        BOARD = select_board()
+        selected = select_board()
+        if selected is None:
+            from f7015_stock import menu as stock_menu
+            return stock_menu()
+        BOARD = selected
         select_connection(BOARD)
     except (EOFError, KeyboardInterrupt):
         print()
@@ -738,7 +794,8 @@ def menu():
                 else "whole flash: " + ("可写" if S.writable else "不可写/无"))
         print(f"环境: {S.kind or '未检测'}  {mode}")
         print(f" [1] 自检/巡检        [{mark(S.probed)}]")
-        print(f" [2] 备份 env/指纹     [{mark(S.backed_up)}]")
+        label = "自动整片备份 + env/指纹" if stock_f7005() else "备份 env/指纹"
+        print(f" [2] {label}     [{mark(S.backed_up)}]")
         print(f" [3] 写 bootweb        [{mark(S.bootweb)}]")
         print(f" [4] 写 env 引导参数   [{mark(S.env)}]")
         print(" [5] 重启进 bootweb")
@@ -750,6 +807,9 @@ def menu():
             return
         if c == "q":
             return
+        if c in ("3", "4", "5") and not S.probed:
+            print("!! 请先成功完成第 1 步自检。")
+            continue
         if c in ACTIONS:
             try:
                 ACTIONS[c]()

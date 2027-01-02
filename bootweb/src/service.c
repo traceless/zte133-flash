@@ -63,11 +63,31 @@ static int reply(struct server *s,int fd,int status,const char *type,const void 
     append(&h,"Content-Type: ");append(&h,type);append(&h,"\r\nContent-Length: ");number(&h,n);append(&h,"\r\n\r\n");
     if(h.overflow||transmit(s,fd,h.data,h.n))return -1;return transmit(s,fd,data,n);
 }
+/* A stock zxboot or F7005 bootcmd cannot boot the new layout. Match the
+ * complete supported installer value, once, before offering NAND writes. */
+static int f7015_bootcmd(const uint8_t *env,size_t n) {
+    static const char expected[]="bootcmd=nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000; "
+        "bootm 0x88000000; nand read 0x88000000 0x1700000 0x1000000; bootm 0x88000000; zxboot";
+    size_t i=4;int found=0;
+    while(i<n&&env[i]) {
+        size_t start=i;
+        while(i<n&&env[i])i++;
+        if(i==n)return 0;
+        if(i-start>=8&&bw_equal(env+start,"bootcmd=",8)) {
+            if(found||i-start!=sizeof(expected)-1||!bw_equal(env+start,expected,i-start))return 0;
+            found=1;
+        }
+        i++;
+    }
+    return found&&i<n;
+}
 static int enabled(struct server *s) {
     uint32_t caps=s->writer.capabilities;
     const struct bw_layout_info *li=bw_layout_info(s->task.layout);
     if(!li||(caps&BW_REQUIRED)!=BW_REQUIRED)return 0;
     if(!(caps&BW_CAP_NATIVE_LAYOUT))return 0;
+    if(s->task.layout==BW_LAYOUT_F7015MV3&&
+       (!(caps&BW_CAP_KERNEL_WRITE)||!(caps&BW_CAP_ROOT_WRITE)))return 0;
     {unsigned i;for(i=0;i<s->task.result.count;i++) {
         const struct bw_span *w=&s->task.result.writes[i];
         if(li->root_capacity&&w->offset==li->root_offset&&!(caps&BW_CAP_ROOT_WRITE))return 0;
@@ -85,7 +105,7 @@ static void env_state(struct server *s,struct output *o) {
 }
 static void state(struct server *s,int fd,int code) {
     static const char *states[]={"idle","receiving","validating","ready","queued","writing","success","failed","cancelled"};
-    static const char *layouts[]={"f7005","sg350h","g7716"};
+    static const char *layouts[]={"f7005","sg350h","g7716","f7015mv3"};
     struct output o;unsigned i;const struct bw_layout_info *li;bw_zero(&o,sizeof(o));
     /* Report the board selected at runtime from the layout table. */
     li=bw_layout_info(s->task.layout);
@@ -93,7 +113,11 @@ static void state(struct server *s,int fd,int code) {
     append(&o,"\",\"board\":\"");append(&o,li?li->board:BW_BOARD_F7005);
     append(&o,"\",\"model\":\"");append(&o,li?li->model:BW_BOARD_F7005);
     append(&o,"\",\"mode\":\"native\",\"notice\":\"");
-    if(!s->base_known)
+    if(s->task.layout==BW_LAYOUT_F7015MV3)
+        append(&o,enabled(s)?"F7015MV3 N19 实验版，直接写入尚未实机验证。请备份并保持供电。":
+            (s->p->nand.capabilities?"启动环境不符合 F7015MV3 N19 安装方案，已锁定写入":
+             "F7015MV3 只读模式，可校验固件或启动内存系统"));
+    else if(!s->base_known)
         append(&o,"U-Boot 指纹不在已知白名单，继续刷机有风险，请自行判断");
     append(&o,"\",\"fingerprint_known\":");
     append(&o,s->base_known?"true":"false");
@@ -103,7 +127,7 @@ static void state(struct server *s,int fd,int code) {
     append(&o,"\",\"phase\":\"");append(&o,s->phase);append(&o,"\",\"done\":");number(&o,s->done);append(&o,",\"total\":");number(&o,s->total);
     append(&o,",\"upload_capacity\":");number(&o,(uint32_t)s->p->upload_capacity);
     /* The UBI stream is generated PEB by PEB while writing, so the package is
-     * only limited by the upload buffer; the 233 MiB root partition is larger. */
+     * only limited by the upload buffer; both supported UBI partitions are larger. */
     append(&o,",\"max_squashfs_package\":");number(&o,(uint32_t)s->p->upload_capacity);
     append(&o,",\"self_supported\":");
     append(&o,(s->p->self_erase&&s->p->self_write&&s->p->self_size)?"true":"false");
@@ -114,7 +138,7 @@ static void state(struct server *s,int fd,int code) {
         append(&o,"\",\"self_name\":\"");quoted(&o,s->self_name);append(&o,"\"");
     }
     append(&o,",\"write_capable\":");
-    append(&o,((s->p->nand.capabilities&BW_REQUIRED)==BW_REQUIRED&&s->p->nand.erase&&
+    append(&o,((s->writer.capabilities&BW_REQUIRED)==BW_REQUIRED&&s->p->nand.erase&&
                s->p->nand.write_page)?"true":"false");
     append(&o,",\"can_confirm\":");append(&o,enabled(s)?"true":"false");
     append(&o,",\"can_reboot\":");append(&o,s->task.state==BW_QUEUED||s->task.state==BW_WRITING||
@@ -161,6 +185,7 @@ static int self_write(void *v,uint32_t off,const void *page) {
 static const char *self_prefix(const struct server *s) {
     switch(s->p->layout) {
     case BW_LAYOUT_SG350H:return "bootweb-sg350h";
+    case BW_LAYOUT_F7015MV3:return "bootweb-f7015mv3";
     case BW_LAYOUT_G7716:return "bootweb-g7716";
     default:return "bootweb-f7005";
     }
@@ -259,6 +284,15 @@ static void serve_one(struct server *s,int fast) {
             at+=(size_t)z;s->p->poll(s->p->context);
         }
         bw_copy(s->p->ramboot,head,8);
+        if(s->task.layout==BW_LAYOUT_F7015MV3) {
+            const uint8_t *dtb;size_t size;char error[BW_ERROR_SIZE]={0};
+            if(bw_fit_check(s->p->ramboot,total,error)||
+               bw_fit_dtb(s->p->ramboot,total,&dtb,&size,error)||
+               bw_fdt_layout(dtb,size,s->task.layout,error)) {
+                bw_zero(s->p->ramboot,8);
+                reject(s,fd,error);goto close;
+            }
+        }
         s->ram_len=total;bw_sha256(s->p->ramboot,total,s->ram_sha);s->ram_ready=1;
         {struct output o;bw_zero(&o,sizeof(o));
          append(&o,"{\"ramboot\":true,\"addr\":\"");
@@ -380,6 +414,7 @@ int bw_serve(struct bw_platform *p) {
      * service, but state() exposes a warning and the user decides whether to
      * flash. */
     s.base_known=(uint32_t)bw_base_known(p->layout,base);
+    if(p->layout==BW_LAYOUT_F7015MV3&&!s.base_known)return -1;
     if(bw_task_init(&s.task,p->upload,p->upload_capacity,base,p->layout,p->token))return -1;    s.writer.context=&s;s.writer.capabilities=p->nand.capabilities;s.writer.is_bad=bad;s.writer.read=read_nand;
     s.writer.erase=erase;s.writer.write_page=write_page;s.writer.verify_boot=verify_boot;s.writer.watchdog=watchdog;s.writer.progress=report_progress;
     bw_zero(&s.env,sizeof(s.env));s.env.needs_repair=1;
@@ -394,6 +429,10 @@ int bw_serve(struct bw_platform *p) {
      s.env_known=!bw_env_check_at(&s.writer,li->env_offset,li->env_size,p->scratch,
                                   p->scratch_capacity,&s.env,li->env_require_envver,env_error);}
 #endif
+    if(p->layout==BW_LAYOUT_F7015MV3&&
+       (!s.env_known||s.env.needs_repair||!s.env.crc_ok||
+        !f7015_bootcmd(p->scratch,li->env_size)||!enabled(&s)))
+        s.writer.capabilities=0;
     if(p->listen(p->context,0xc0a80901u,80))return -1;
     bw_set_poll(watchdog,&s);
     for(;;) {

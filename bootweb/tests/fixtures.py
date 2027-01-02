@@ -91,13 +91,29 @@ def root(length=12):
     return head + struct.pack("<I", zlib.crc32(head, 0xffffffff) ^ 0xffffffff) + b"R" * (length - 12)
 
 
-def fdt_f7005(*, board="zte,f7005mv3", bootargs=None, changes=None,
-              readonly=True, mtd_alias=None, labels=None, whole=True):
+def fdt_f7015mv3(**kwargs):
+    # Sizes and offsets in MiB, matching ZWRT zte_f7015mv3.
+    parts = (("u-boot", 0, 3, True), ("others", 3, 2, True),
+             ("parameter tags", 5, 2, True), ("wlan", 7, 2, True),
+             ("usercfg", 9, 8, True), ("middle", 17, 6, True),
+             ("kernel", 23, 16, False), ("ubi", 39, 216, False),
+             ("bbt_reserved", 255, 1, True))
+    partitions = [(name, start << 20, size << 20, ro)
+                  for name, start, size, ro in parts]
+    return _nand_dtb("zte,f7015mv3", partitions, **kwargs)
+
+
+def fdt_f7005(*, board="zte,f7005mv3", **kwargs):
     """Rebuilt F7005 DTB: the five real partitions plus an optional leading
     "whole flash" view, no mtd aliases and no /chosen bootargs; the U-Boot
     environment supplies the cmdline."""
+    return _nand_dtb(board, F7005_PARTS, **kwargs)
+
+
+def _nand_dtb(board, partitions, *, bootargs=None, changes=None, readonly=True,
+              mtd_alias=None, labels=None, whole=True):
     parts = []
-    for index, (label, off, size, ro) in enumerate(F7005_PARTS):
+    for index, (label, off, size, ro) in enumerate(partitions):
         if label == "whole flash" and not whole:
             continue
         off, size = (changes or {}).get(label, (off, size))
@@ -152,6 +168,9 @@ def squashfs(length=300000):
     data = bytearray(b"\xff" * length)
     data[0:4] = b"hsqs"
     struct.pack_into("<I", data, 4, length)
+    if length >= 96:
+        struct.pack_into("<HH", data, 28, 4, 0)
+        struct.pack_into("<Q", data, 40, length)
     return bytes(data)
 
 
