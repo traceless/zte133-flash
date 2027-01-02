@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "flash-script"))
-import f7015_backup as backup
+import stock_backup as backup
 import f7015_stock as stock
 import bootweb_menu
 
@@ -134,3 +134,60 @@ class BackupTests(unittest.TestCase):
                 self.assertEqual(probe.call_count, len(writes))
                 self.assertEqual([c.kwargs.get("write", False) for c in stage.call_args_list], writes)
                 t.close.assert_called_once()
+
+
+class F7005BackupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state = bootweb_menu.State(kind="stock", probed=True, writable=True)
+        for cm in (patch.multiple(bootweb_menu, BOARD=backup.F7005MV3, CONN="telnet",
+                                  BACK=self.root, S=self.state),
+                   patch("builtins.input", return_value=str(self.root)), patch("builtins.print")):
+            cm.start()
+            self.addCleanup(cm.stop)
+
+    def test_profiles_and_cross_model_rejection(self):
+        t = FakeStock()
+        original = t.run
+        for fp in backup.F7005MV3.bases:
+            t.run = lambda cmd: "F7005MV3" if cmd == "uname -n" else (
+                fp + "  -" if cmd.startswith("dd ") else original(cmd))
+            self.assertEqual(backup.identify(t, "F7005MV3"), fp)
+            with self.assertRaises(ValueError):
+                backup.identify(t, "F7015MV3")
+        t.run = lambda cmd: "F7005MV3" if cmd == "uname -n" else original(cmd)
+        with self.assertRaisesRegex(ValueError, "指纹"):
+            backup.identify(t, "F7005MV3")
+
+    def test_step2(self):
+        env = stock.build_env([(b"bootcmd", b"zxboot")])
+        data = bytes(stock.ENV) + env + bytes(0x300000-stock.ENV-len(env))
+        full = self.root / "flash.bin"
+        full.write_bytes(data)
+        with patch.object(bootweb_menu, "Device") as device, \
+                patch.object(backup, "backup", return_value=(full, "digest")) as save, \
+                patch.object(bootweb_menu, "read_env_block", return_value=(env, [], "<")), \
+                patch.object(bootweb_menu, "require_whole", return_value={"dev": "/dev/mtd0"}), \
+                patch.object(bootweb_menu, "read_md5", return_value=bootweb_menu.md5(full)):
+            bootweb_menu.step2()
+            save.assert_called_once_with(device.return_value.t, str(self.root), "F7005MV3")
+            self.assertTrue(self.state.backed_up)
+            full.write_bytes(bytes(len(data)))
+            with self.assertRaisesRegex(RuntimeError, "环境块"):
+                bootweb_menu.step2()
+            self.assertFalse(self.state.backed_up)
+            save.side_effect = TimeoutError
+            with self.assertRaises(TimeoutError):
+                bootweb_menu.step2()
+            self.assertFalse(self.state.backed_up)
+            device.reset_mock()
+            bootweb_menu.step3()
+            bootweb_menu.step4()
+            device.assert_not_called()
+
+    def test_ssh_not_stock(self):
+        for kind in ("openwrt5", "openwrt6"):
+            self.state.kind = kind
+            self.assertFalse(bootweb_menu.stock_f7005())

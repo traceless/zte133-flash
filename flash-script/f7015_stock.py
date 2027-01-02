@@ -167,7 +167,7 @@ def run(args, automatic=None, only_backup=False):
     import getpass
     from types import SimpleNamespace
     from bootweb_mtdrw import Telnet
-    from f7015_backup import backup
+    from stock_backup import backup
 
     digest = sha(args.image.read_bytes())
     require(digest in (IMAGE, WRITER), "unverified BootWeb build")

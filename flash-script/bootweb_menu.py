@@ -361,13 +361,36 @@ def step1():
         d.close()
 
 
+def stock_f7005():
+    return BOARD.key == "f7005mv3" and S.kind == "stock"
+
+
 def step2():
-    print(f"\n== 2 备份 env / 指纹（{BOARD.name}） ==")
+    S.backed_up = False
+    if BOARD.key == "f7005mv3" and not S.probed:
+        print("请先完成第 1 步自检。")
+        return
+    if stock_f7005():
+        if CONN != "telnet":
+            print("原厂整片备份需要选择 Telnet。")
+            return
+        print("将备份 256 MiB 原厂 NAND。请隔离直连，备份含设备私密信息，请勿公开。")
+        default = Path.home() / "BootWeb-backups"
+        root = input(f"备份保存目录 [回车使用 {default}]：").strip() or default
+    print(f"\n== 2 备份（{BOARD.name}） ==")
     # 只读操作，OpenWrt 下即使 others 只读也应允许备份。
     d = Device(BOARD)
     try:
+        if stock_f7005():
+            from stock_backup import backup
+            full, _ = backup(d.t, root, "F7005MV3")
         if BOARD.env_mode == "linux":
             blob, pairs, endian = read_env_block(d.t, BOARD)
+            if stock_f7005():
+                with full.open("rb") as f:
+                    f.seek(BOARD.env_off)
+                    if f.read(BOARD.env_size) != blob:
+                        raise RuntimeError("整片备份与现场环境块不一致，已停止")
             cur = next((v.decode("latin1") for k, v in pairs if k == b"bootcmd"), "<none>")
             print(f"当前 bootcmd: {cur}")
             if S.kind == "stock" and cur != "zxboot":
@@ -408,9 +431,18 @@ def step2():
         else:
             whole = require_whole(d.t)
             ub_dev, ub_len = whole["dev"], 0x300000
-        print("u-boot 3 MiB 指纹:", read_md5(d.t, ub_dev, 0, ub_len))
+        uboot_md5 = read_md5(d.t, ub_dev, 0, ub_len)
+        print("u-boot 3 MiB 指纹:", uboot_md5)
+        if stock_f7005():
+            with full.open("rb") as f:
+                if hashlib.md5(f.read(ub_len)).hexdigest() != uboot_md5:
+                    raise RuntimeError("U-Boot 回读与整片备份不符，已停止")
     finally:
         d.close()
+    if stock_f7005():
+        S.backed_up = True
+        print("整片备份与环境块核对通过。只需备份可输入 q 退出。")
+        return
     print("\n注意：以上只是 env 备份 + u-boot 指纹，不是全片备份。")
     print("  1 = 我已经有可用的全片备份")
     print("  2 = 没有全片备份，接受风险继续")
@@ -593,6 +625,9 @@ def step4_fw_setenv() -> bool:
 
 
 def step4():
+    if stock_f7005() and not (S.backed_up and S.bootweb):
+        print("请先完成第 2 步整片备份和第 3 步 BootWeb 安装。")
+        return
     print(f"\n== 4 写 env 引导参数（{BOARD.name}） ==")
     # U-Boot 模式只生成命令，不依赖 Linux 侧分区可写。
     if BOARD.env_mode == "linux" and not require_installable():
@@ -759,7 +794,8 @@ def menu():
                 else "whole flash: " + ("可写" if S.writable else "不可写/无"))
         print(f"环境: {S.kind or '未检测'}  {mode}")
         print(f" [1] 自检/巡检        [{mark(S.probed)}]")
-        print(f" [2] 备份 env/指纹     [{mark(S.backed_up)}]")
+        label = "自动整片备份 + env/指纹" if stock_f7005() else "备份 env/指纹"
+        print(f" [2] {label}     [{mark(S.backed_up)}]")
         print(f" [3] 写 bootweb        [{mark(S.bootweb)}]")
         print(f" [4] 写 env 引导参数   [{mark(S.env)}]")
         print(" [5] 重启进 bootweb")
