@@ -1,7 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "flash-script"))
 import f7015_stock as stock
@@ -34,6 +34,41 @@ class StockPlan(unittest.TestCase):
         self.assertNotIn(b"mtdrw write ", stock.script(stages))
         self.assertLess(stock.script(stages, True).index(b"SLOT_OK"),
                         stock.script(stages, True).index(b"erase /dev/mtd0 0x280000"))
+
+    def test_packaged_writer(self):
+        import struct
+        import zlib
+        image = stock.WRITER_PATH.read_bytes()
+        self.assertEqual(stock.sha(image), stock.WRITER)
+        self.assertEqual(stock.WRITER_PATH.with_name("SHA256SUMS").read_text().split()[0], stock.WRITER)
+        self.assertLessEqual(len(image), stock.END - stock.SLOT)
+        fields = struct.unpack(">7I4B32s", image[:64])
+        self.assertEqual(fields[0], 0x27051956)
+        self.assertEqual(fields[1], zlib.crc32(image[:4] + bytes(4) + image[8:64]))
+        self.assertEqual(fields[3:7], (len(image)-64, 0x93000000, 0x93000000, zlib.crc32(image[64:])))
+        self.assertEqual(fields[7:11], (17, 22, 1, 0))
+        self.assertEqual(fields[-1].rstrip(bytes(1)), b"bootweb-f7015mv3-write")
+        stages = stock.plan(bytes(self.prefix), self.orig, image)
+        self.assertEqual(stages[2][stock.SLOT:], image.ljust(2*stock.BLOCK, b"\xff"))
+
+    def test_installer_requires_explicit_option_and_confirmation(self):
+        stages = stock.plan(bytes(self.prefix), self.orig, stock.WRITER_PATH.read_bytes())
+        for options, answer, writes in (([], "INSTALL F7015MV3 N19", False),
+                                        (["--install-experimental"], "", False),
+                                        (["--install-experimental"], "INSTALL F7015MV3 N19", True)):
+            connection = MagicMock()
+            connection.s.getsockname.return_value = ("192.168.1.100", 12345)
+            with self.subTest(options=options, answer=answer), \
+                    patch.object(sys, "argv", ["stock", "backup", "hash", *options]), \
+                    patch("bootweb_mtdrw.Telnet", return_value=connection), \
+                    patch("getpass.getpass", return_value="test"), \
+                    patch("builtins.input", return_value=answer), patch("builtins.print"), \
+                    patch.object(stock, "probe", return_value=stages), \
+                    patch.object(stock, "stage") as stage:
+                stock.main()
+                self.assertEqual([call.kwargs.get("write", False) for call in stage.call_args_list],
+                                 [False, True] if writes else [False])
+                connection.close.assert_called_once()
 
     def test_reject(self):
         changed = stock.build_env([(b"bootcmd", b"zxboot"), (b"other", b"changed")])

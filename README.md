@@ -1,5 +1,7 @@
 # ZTE ZXHN F7005MV3 — ImmortalWrt 免拆刷机
 
+> [F7015MV3 移动版 N19 专用说明](flash-script/f7015mv3/README.md) · 实验性网页直刷尚未实机验证，请勿套用 F7005 的镜像或安装步骤。
+
 本仓库记录 ZTE ZXHN F7005MV3（ZX279133，ARM64）刷入 ImmortalWrt 的完整方案、脚本和实机验证记录。
 
 目前分三层：

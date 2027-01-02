@@ -85,8 +85,9 @@
 /* The F7005 vendor U-Boot 2021.01 (2024-05-16) reports relocaddr=0x9F6A7000
  * with reloc off=0x1D6A7000, i.e. link base 0x82000000. */
 #ifdef BW_F7015MV3
-#if BW_VENDOR_WRITE_ENABLE || BW_F7005_WRITE_TEST
-#error "F7015MV3 vendor callbacks have not been verified on hardware"
+#include "f7015_write.h"
+#if BW_F7005_WRITE_TEST
+#error "Never run the F7005 scratch-block test on F7015MV3"
 #endif
 #define BW_LAYOUT_ID      BW_LAYOUT_F7015MV3
 #else
@@ -193,7 +194,7 @@ _Static_assert(__builtin_offsetof(struct bw_ub_erase_info, next) == 0x50, "erase
 #define BW_WRITE_END   0u
 #define BW_ROOT_START  0u
 #define BW_ROOT_END    0u
-#else
+#elif !defined(BW_F7015MV3)
 #define BW_WRITE_START 0x700000u
 #define BW_WRITE_END   0x1700000u
 #define BW_ROOT_START  0x1700000u
@@ -803,11 +804,27 @@ static int bw_discover_mtd(void) {
 
 #if BW_VENDOR_WRITE_ENABLE
 /* ---- measured write/reset callbacks (kernel+root spans) ---- */
+#ifdef BW_F7015MV3
+static int bw_f7015_driver_ready(void) {
+    if (!bw_mtd || !bw_mtd_candidate((uintptr_t)bw_mtd)) return 0;
+    const volatile uint8_t *m = (const volatile uint8_t *)bw_mtd;
+    return bw_f7015_callbacks(bw_ub_base + bw_ub_delta,
+        *(const volatile uint32_t *)(m + BW_MTD_INDEX),
+        *(const volatile uint64_t *)(m + BW_MTD_READ_OOB),
+        *(const volatile uint64_t *)(m + BW_MTD_BLOCK_BAD),
+        *(const volatile uint64_t *)(m + BW_MTD_ERASE),
+        *(const volatile uint64_t *)(m + BW_MTD_WRITE_OOB));
+}
+#endif
 static int bw_write_in_window(uint32_t offset, uint32_t length) {
+#ifdef BW_F7015MV3
+    return bw_f7015_window(offset, length) && bw_f7015_driver_ready();
+#else
     uint64_t end = (uint64_t)offset + length;
     if (offset >= BW_WRITE_START && end <= BW_WRITE_END) return 1;
     if (offset >= BW_ROOT_START && end <= BW_ROOT_END) return 1;
     return 0;
+#endif
 }
 /* F7005 has no linked write symbols: these wrap the self-discovered erase and
  * _write_oob entries, still bounded by the same window checks. */
@@ -823,6 +840,7 @@ static int bw_f7005_write_checked(void *context, uint32_t offset, const void *pa
     if (!bw_write_in_window(offset, BW_PAGE_SIZE)) return -1;
     return bw_f7005_write_page(offset, page);
 }
+#ifndef BW_F7015MV3
 /* Self-update callbacks: the exact bootweb slot, nothing else. */
 static int bw_self_range(uint32_t offset, uint32_t length) {
     uint64_t end = (uint64_t)offset + length;
@@ -838,7 +856,8 @@ static int bw_self_write_checked(void *context, uint32_t offset, const void *pag
     if (!bw_mtd || (offset & (BW_PAGE_SIZE - 1u)) || !bw_self_range(offset, BW_PAGE_SIZE)) return -1;
     return bw_f7005_write_page(offset, page);
 }
-#endif
+#endif /* !BW_F7015MV3 */
+#endif /* BW_VENDOR_WRITE_ENABLE */
 
 /* ---- Ethernet: measured driver callbacks, RAM-only RX hook for one recv ---- */
 /* Entered only through bw_rx_hook_entry, which preserves U-Boot's x18. */
@@ -1197,15 +1216,23 @@ int bw_vendor_probe(struct bw_platform *p) {
     p->ramboot_capacity = BW_RAMBOOT_MAX;
     bw_log_text("[bootweb] ramboot staging 0x88000000-0x8e000000\r\n");
 #if BW_VENDOR_WRITE_ENABLE
+#ifdef BW_F7015MV3
+    if (!bw_f7015_driver_ready()) {
+        bw_progress(p, "N19 MTD callbacks unrecognized: read-only", 0, 0);
+        return 0;
+    }
+#endif
     p->nand.capabilities = BW_WRITE_CAPS;
     p->nand.erase = bw_f7005_erase_checked;
     p->nand.write_page = bw_f7005_write_checked;
+#ifndef BW_F7015MV3
     p->self_offset = BW_SELF_OFFSET;
     p->self_size = BW_SELF_SIZE;
     p->self_erase = bw_self_erase_checked;
     p->self_write = bw_self_write_checked;
+#endif
     p->reboot = bw_f7005_reboot;
-    bw_progress(p, "attach-readwrite: kernel+root install unlocked", 0, 0);
+    bw_progress(p, "attach-readwrite: awaiting service checks", 0, 0);
 #else
     bw_progress(p, "attach-readonly: mtd discovered, writes locked", 0, 0);
 #endif
@@ -1257,7 +1284,7 @@ int bw_vendor_net(struct bw_platform *p) {
     bw_log_text(p->token);
     bw_log_text("\r\n");
 #if BW_VENDOR_WRITE_ENABLE
-    bw_progress(p, "attach-write-net-ready (root+kernel+dtb+env)", 0, 0);
+    bw_progress(p, p->nand.capabilities ? "attach-write-net-ready" : "attach-readonly-net-ready", 0, 0);
 #else
     bw_progress(p, "attach-readonly-net-ready", 0, 0);
 #endif

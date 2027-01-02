@@ -101,7 +101,7 @@ hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
   <label for="up" class="hint">上传进度</label><progress id="up" max="100" value="0"></progress>
   <div><button id="upload" type="button" disabled>上传并校验</button></div>
   <pre id="summary">尚未取得通过校验的包</pre>
-  <div class="note">U-Boot 更新中断电可能无法开机，需要前级串口救援。本工具不承诺自动回滚；写入期间请保持供电和网线连接。</div>
+  <div class="note" id="updateRisk">U-Boot 更新中断电可能无法开机，需要前级串口救援。本工具不承诺自动回滚；写入期间请保持供电和网线连接。</div>
   <div id="confirmation" class="hidden">
     <p class="hint">目标型号：<span id="boardName">设备型号</span>。确认后不可撤销；页面断连不会中断写入。</p>
     <button id="confirm" class="danger" type="button" disabled>确认写入</button>
@@ -160,7 +160,7 @@ hr{border:0;border-top:1px solid var(--border);margin:16px 0 12px}
 'use strict';
 const $=id=>document.getElementById(id);
 let state=null,token='',sending=false,polling=false,maxUpload=120*1024*1024,tab='fw';
-const models={'zte_f7005mv3':'F7005MV3','zte_g7716v6':'G7716V6'};
+const models={'zte_f7015mv3':'F7015MV3','zte_f7005mv3':'F7005MV3','zte_g7716v6':'G7716V6'};
 const model=()=>state&&(state.model||models[state.board]||state.board)||'设备';
 const mb=n=>Math.round(n/1048576);
 const states={idle:'等待上传',receiving:'接收中',validating:'校验中',ready:'校验通过，等待明确确认',queued:'已确认，等待执行',writing:'正在擦写及读回校验',success:'写入及读回完成；尚待重启验证',failed:'任务失败，未报告成功',cancelled:'任务已取消'};
@@ -171,7 +171,7 @@ function applyTheme(mode){const dark=mode==='dark'||(mode!=='light'&&!matchMedia
 let savedTheme=null;try{savedTheme=localStorage.getItem('bootweb-theme');}catch(e){}
 applyTheme(savedTheme);
 $('theme').onclick=()=>{const next=document.documentElement.dataset.theme==='light'?'dark':'light';try{localStorage.setItem('bootweb-theme',next);}catch(e){}applyTheme(next);};
-const layoutNote=v=>v.layout==='f7005'?'（u-boot/others/parameter tags/kernel/ubi，ubi 233 MiB）':v.layout==='sg350h'?'（kernel1 initramfs FIT，不写 UBI）':v.layout==='g7716'?'（原厂分区只读，仅维护 bootweb 槽）':'';
+const layoutNote=v=>v.layout==='f7015mv3'?'（kernel 16 MiB，ubi 216 MiB，保留前 23 MiB 和末尾 1 MiB）':v.layout==='f7005'?'（u-boot/others/parameter tags/kernel/ubi，ubi 233 MiB）':v.layout==='sg350h'?'（kernel1 initramfs FIT，不写 UBI）':v.layout==='g7716'?'（原厂分区只读，仅维护 bootweb 槽）':'';
 function log(s){const box=$('logs');box.textContent+=(new Date().toLocaleTimeString()+' '+s+'\n');box.scrollTop=box.scrollHeight;}
 async function post(path,body=''){const r=await fetch(path,{method:'POST',headers:{'X-Bootweb-Token':token,'Content-Type':'application/octet-stream'},body});const v=await r.json();if(!r.ok)throw Error(v.error||('HTTP '+r.status));return v;}
 function showTab(id,remember){if(id!==tab&&locked())return;tab=id;$('tabFw').setAttribute('aria-selected',String(id==='fw'));$('tabRam').setAttribute('aria-selected',String(id==='ram'));$('tabBw').setAttribute('aria-selected',String(id==='bw'));$('fw').classList.toggle('active',id==='fw');$('ram').classList.toggle('active',id==='ram');$('bw').classList.toggle('active',id==='bw');if(remember){try{history.replaceState(null,'','#'+id);}catch(e){}}}
@@ -180,7 +180,7 @@ function steps(v){const st=v.state,done1=st!=='idle',done2=['queued','writing','
 function buttons(){const st=state&&state.state;const ready=st==='ready';$('upload').disabled=sending||!state||st!=='idle';$('cancel').disabled=sending||!state||!['ready','failed','receiving'].includes(st);$('confirmation').classList.toggle('hidden',!ready);$('confirm').disabled=!ready||!state.can_confirm;$('reboot').disabled=sending||!state||!state.can_reboot;const canSelf=state&&state.self_supported&&['idle','failed','success'].includes(st);$('selfUpload').disabled=sending||!canSelf;$('selfApply').disabled=sending||!state||!state.self_ready;$('selfBackup').disabled=sending||!state||!state.self_supported;$('ramBoot').disabled=sending||!state||state.ramboot!==true||st!=='idle';$('tabBw').setAttribute('aria-disabled',String(locked()));$('tabFw').setAttribute('aria-disabled',String(locked()&&tab!=='fw'));$('tabRam').setAttribute('aria-disabled',String(locked()&&tab!=='ram'));}
 function render(v){const changed=!state||state.state!==v.state;state=v;token=v.token;if(v.upload_capacity)maxUpload=v.upload_capacity;
 document.title=model()+' 恢复';$('title').textContent=model()+' 轻量恢复';
-$('dModel').textContent=model();$('dBoard').textContent=v.board;$('dBase').textContent=brief(v.base);$('dLayout').textContent=v.layout+layoutNote(v);$('dMode').textContent=v.mode;
+$('boardName').textContent=model();$('dModel').textContent=model();$('dBoard').textContent=v.board;$('dBase').textContent=brief(v.base);$('dLayout').textContent=v.layout+layoutNote(v);$('dMode').textContent=v.mode;
 $('dEnv').textContent=!v.env||!v.env.known?'不可用':(v.env.needs_repair?'CRC 异常（不会自动修复）':'CRC 正常')+(v.env.ethaddr?' · MAC '+v.env.ethaddr:'');
 const fw=v.firmware_flashing!==false;$('tabFw').classList.toggle('hidden',!fw);$('selfOnly').classList.toggle('hidden',fw);
 const ram=v.ramboot===true;$('tabRam').classList.toggle('hidden',!ram);
@@ -194,20 +194,22 @@ $('cTaskV').textContent=short[v.state]||v.state;$('cTask').className='chip '+(v.
 $('notice').textContent=v.notice;$('notice').hidden=!v.notice;
 $('status').textContent=(states[v.state]||v.state)+(v.error?'：'+v.error:'')+(v.phase?' · '+v.phase:'');$('status').className=v.state==='failed'?'bad':v.state==='success'?'good':'';
 const pct=v.total?Math.round(100*v.done/v.total):0;$('progress').value=pct;$('pct').textContent=pct+'%';
-const sg=v.layout==='sg350h';$('uploadHint').textContent=sg?'选择 SG350H initramfs.itb 固件（直接写入 kernel1 起始位置，不封槽）。完整上传并通过全部检查之前，不擦除 Flash。':'选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。';
-$('limit').textContent=sg?'32 MiB':(v.max_squashfs_package?mb(v.max_squashfs_package)+' MiB':'120 MiB');$('limitNote').textContent=sg?'（kernel1 槽 31.5 MiB 可用）':'（squashfs / 预构建 UBI）';
+const n19=v.layout==='f7015mv3',sg=v.layout==='sg350h';
+if(n19){$('updateRisk').textContent='请核对固件来源和校验值。写入期间保持供电和网线连接，回读成功后再重启。';$('file').accept='.bin';$('tabBw').classList.add('hidden');if(tab==='bw')showTab('fw',true);}
+$('uploadHint').textContent=n19?'选择 F7015MV3 专用的 squashfs-sysupgrade.bin。确认后会清除系统和配置，保留 BootWeb。请先核对包的 SHA256。':sg?'选择 SG350H initramfs.itb 固件（直接写入 kernel1 起始位置，不封槽）。完整上传并通过全部检查之前，不擦除 Flash。':'选择系统 sysupgrade.bin 或 uboot-update.tar。完整上传并通过全部检查之前，不擦除 Flash。';
+$('limit').textContent=sg?'32 MiB':(v.max_squashfs_package?mb(v.max_squashfs_package)+' MiB':'120 MiB');$('limitNote').textContent=n19?'（仅 squashfs，内嵌 F7015MV3 设备树）':sg?'（kernel1 槽 31.5 MiB 可用）':'（squashfs / 预构建 UBI）';
 $('dVer').textContent=v.version||'-';$('selfLimit').textContent=v.self_size?(v.self_size/1024)+' KiB':'不可用';
 $('cBwV').textContent=v.self_supported?'可用':'不可用';$('cBw').className='chip '+(v.self_supported?'ok':'bad');
 $('cBwStV').textContent=v.self_ready?'有':'无';$('cBwStage').className='chip '+(v.self_ready?'warn':'');
 steps(v);
-if(v.result){$('summary').textContent='类型：'+v.result.kind+'\n包 SHA256：'+v.result.sha256+'\n'+v.result.writes.map(s=>s.name+'：'+s.length+' 字节 / 容量 '+s.capacity+' 字节\nSHA256 '+s.sha256).join('\n');}else $('summary').textContent='尚未取得通过校验的包';
+if(v.result){$('summary').textContent='类型：'+v.result.kind+'\n包 SHA256：'+v.result.sha256+'\n'+v.result.writes.map(s=>s.name+'：'+s.length+' 字节 / 容量 '+s.capacity+' 字节'+(s.sha256?'\nSHA256 '+s.sha256:'\n写入时生成 UBI 并回读校验')).join('\n');}else $('summary').textContent='尚未取得通过校验的包';
 if(v.state==='failed'){$('logBox').open=true;$('logs').scrollTop=$('logs').scrollHeight;}
 if(changed)log($('status').textContent);buttons();}
 async function refresh(){if(polling)return;polling=true;try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);render(await r.json());}catch(e){const writing=state&&state.state==='writing';$('conn').textContent=writing?'连接中断':'未连接';$('conn').className='chip bad';$('status').textContent=writing?'擦写进行中，连接暂时不可用（请勿断电，页面会自动重连）':'连接中断：'+e.message+'。不会自动重试写入。';$('status').className=writing?'':'bad';$('upload').disabled=$('confirm').disabled=$('reboot').disabled=true;}finally{polling=false;}}
 function showFile(){const f=$('file').files[0];if(!f){$('uploadText').textContent='';$('uploadText').className='';return;}const bad=f.size<1536||f.size>maxUpload;$('uploadText').textContent=f.name+' · '+(f.size/1048576).toFixed(1)+' MiB'+(bad?'（超出上限 '+mb(maxUpload)+' MiB）':'');$('uploadText').className=bad?'bad':'good';buttons();}
 $('file').onchange=showFile;
 $('upload').onclick=()=>{const file=$('file').files[0];if(!file)return log('请先选择更新包');if(file.size<1536||file.size>maxUpload)return log('文件长度超出上限 '+mb(maxUpload)+' MiB');sending=true;buttons();const x=new XMLHttpRequest();x.open('POST','/api/upload');x.setRequestHeader('X-Bootweb-Token',token);x.setRequestHeader('Content-Type','application/octet-stream');x.upload.onprogress=e=>{if(e.lengthComputable){$('up').value=100*e.loaded/e.total;$('uploadText').textContent=e.loaded+' / '+e.total+' 字节';}};x.onload=()=>{sending=false;try{const v=JSON.parse(x.responseText);if(x.status>=400)throw Error(v.error||'校验失败');render(v);log('完整上传与校验结束');}catch(e){log(e.message);refresh();}buttons();};x.onerror=()=>{sending=false;log('上传连接中断，不会执行或重试写入');refresh();};x.send(file);};
-$('confirm').onclick=async()=>{if(!state||state.state!=='ready')return;const id=state.id,digest=state.result.sha256;if(!confirm('确认写入 '+state.result.kind+'？\nSHA256 '+digest+'\n更新中断电可能无法开机，需要串口救援。\n请勿断电。'))return;$('confirm').disabled=true;try{render(await post('/api/confirm',id+'\n'+digest+'\n'));}catch(e){log(e.message);refresh();}};
+$('confirm').onclick=async()=>{if(!state||state.state!=='ready')return;const id=state.id,digest=state.result.sha256;const target=state.layout==='f7015mv3'?'F7015MV3 的 ubi 和 kernel（现有系统及配置将清除）':state.result.kind;if(!confirm('确认写入 '+target+'？\nSHA256 '+digest+'\n更新中断电可能无法开机，需要串口救援。\n请勿断电。'))return;$('confirm').disabled=true;try{render(await post('/api/confirm',id+'\n'+digest+'\n'));}catch(e){log(e.message);refresh();}};
 $('cancel').onclick=async()=>{try{render(await post('/api/cancel'));}catch(e){log(e.message);}};
 $('reboot').onclick=async()=>{if(!confirm('确认重启？重启后须检查系统与 U-Boot，才算完成升级验证。'))return;try{await post('/api/reboot');log('已请求重启');}catch(e){log(e.message);}};
 $('selfBackup').onclick=()=>{if(!state||!state.self_supported)return;if(!confirm('下载当前 bootweb 备份？约 256 KiB，请妥善保存。'))return;location='/api/bootweb';};

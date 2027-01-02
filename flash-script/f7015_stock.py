@@ -1,5 +1,5 @@
 """F7015MV3 N19 stock bootstrap. Requires an existing authorized root session.
-No device writes unless stage(write=True) is explicitly called. No kernel/UBI writes.
+Preflight by default. Installation only touches the BootWeb slot and environment.
 """
 import hashlib
 import ipaddress
@@ -17,6 +17,8 @@ ENV = 20 * BLOCK
 SLOT = 38 * BLOCK
 END = 40 * BLOCK
 IMAGE = "5ff34130feb511e60a677bc3214b4722f3e7a817b039a758ed209a2d0a6f3152"
+WRITER = "bc556ea416ab638746c5c331279a64371e6efb5e417f2a4706622c0ff5d72f8b"
+WRITER_PATH = Path(__file__).with_name("f7015mv3") / "bootweb-f7015mv3-write.img"
 TOOL = "14de0b9c129f7df906b50a1935c22bd8f67a1e9d5ab5c98ee41a626ad6e1b88b"
 BOOTCMD = (b"nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000; "
            b"bootm 0x88000000; nand read 0x88000000 0x1700000 0x1000000; "
@@ -34,7 +36,8 @@ def require(ok, message):
 
 def plan(prefix, live, image):
     require(len(prefix) == END and sha(prefix[:BLOCK]) == F7015_N19, "N19 fingerprint")
-    require(sha(image) == IMAGE, "unverified BootWeb build")
+    require(len(image) <= END - SLOT and sha(image) in (IMAGE, WRITER),
+            "unverified BootWeb build")
     require(prefix[SLOT:] == b"\xff" * (2 * BLOCK), "occupied slot")
     original = prefix[ENV:ENV+BLOCK]
     require(len(live) == BLOCK, "short environment")
@@ -160,18 +163,23 @@ def stage(t, stages, write=False):
 
 
 def main():
-    """Only expose the preflight until cold boot has been verified."""
+    """Installation is opt-in and only available on unmodified stock N19."""
     import argparse
     import getpass
     from types import SimpleNamespace
     from bootweb_mtdrw import Telnet
 
-    parser = argparse.ArgumentParser(description="F7015MV3 N19 原厂只读预检，临时文件放在 /tmp")
+    parser = argparse.ArgumentParser(description="F7015MV3 N19 原厂安装器，默认仅预检，临时文件放在 /tmp")
     parser.add_argument("backup", type=Path)
     parser.add_argument("checksum", help="制作原厂整片备份时记录的 SHA256")
-    parser.add_argument("image", type=Path)
+    parser.add_argument("image", type=Path, nargs="?", default=WRITER_PATH)
+    parser.add_argument("--install-experimental", action="store_true",
+                        help="安装实验版 BootWeb 和启动环境，尚未实机验证，存在变砖风险")
     args = parser.parse_args()
-    require(sha(args.image.read_bytes()) == IMAGE, "unverified BootWeb build")
+    digest = sha(args.image.read_bytes())
+    require(digest in (IMAGE, WRITER), "unverified BootWeb build")
+    if args.install_experimental:
+        require(digest == WRITER, "installation requires the experimental N19 writer")
     password = getpass.getpass("原厂 root 密码: ")
     require(bool(password), "password required")
     t = Telnet("192.168.1.1")
@@ -181,6 +189,18 @@ def main():
         stages = probe(t, args.backup, args.checksum, args.image)
         stage(t, stages)
         print("预检通过。未擦写 NAND，未重启。")
+        if not args.install_experimental:
+            return
+        writer = WRITER_PATH.read_bytes()
+        require(sha(writer) == WRITER and stages[2][SLOT:] == writer.ljust(END-SLOT, b"\xff"),
+                "writer changed")
+        print("实验版尚未实机验证。将擦写 256 KiB BootWeb 槽和 128 KiB 单副本环境。")
+        print("请确认有本机备份及救援条件。写入失败可能无法启动，不要断电。")
+        if input("输入 INSTALL F7015MV3 N19 继续，其他输入取消：") != "INSTALL F7015MV3 N19":
+            print("已取消，未写入。")
+            return
+        stage(t, stages, write=True)
+        print("BootWeb 和环境回读通过。尚未刷系统，请先验证不按键启动和 Reset 恢复页。")
     finally:
         t.close()
 

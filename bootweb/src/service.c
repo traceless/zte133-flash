@@ -63,11 +63,31 @@ static int reply(struct server *s,int fd,int status,const char *type,const void 
     append(&h,"Content-Type: ");append(&h,type);append(&h,"\r\nContent-Length: ");number(&h,n);append(&h,"\r\n\r\n");
     if(h.overflow||transmit(s,fd,h.data,h.n))return -1;return transmit(s,fd,data,n);
 }
+/* A stock zxboot or F7005 bootcmd cannot boot the new layout. Match the
+ * complete supported installer value, once, before offering NAND writes. */
+static int f7015_bootcmd(const uint8_t *env,size_t n) {
+    static const char expected[]="bootcmd=nand read 0x93000000 0x4c0000 0x40000; bootm 0x93000000; "
+        "bootm 0x88000000; nand read 0x88000000 0x1700000 0x1000000; bootm 0x88000000; zxboot";
+    size_t i=4;int found=0;
+    while(i<n&&env[i]) {
+        size_t start=i;
+        while(i<n&&env[i])i++;
+        if(i==n)return 0;
+        if(i-start>=8&&bw_equal(env+start,"bootcmd=",8)) {
+            if(found||i-start!=sizeof(expected)-1||!bw_equal(env+start,expected,i-start))return 0;
+            found=1;
+        }
+        i++;
+    }
+    return found&&i<n;
+}
 static int enabled(struct server *s) {
     uint32_t caps=s->writer.capabilities;
     const struct bw_layout_info *li=bw_layout_info(s->task.layout);
     if(!li||(caps&BW_REQUIRED)!=BW_REQUIRED)return 0;
     if(!(caps&BW_CAP_NATIVE_LAYOUT))return 0;
+    if(s->task.layout==BW_LAYOUT_F7015MV3&&
+       (!(caps&BW_CAP_KERNEL_WRITE)||!(caps&BW_CAP_ROOT_WRITE)))return 0;
     {unsigned i;for(i=0;i<s->task.result.count;i++) {
         const struct bw_span *w=&s->task.result.writes[i];
         if(li->root_capacity&&w->offset==li->root_offset&&!(caps&BW_CAP_ROOT_WRITE))return 0;
@@ -94,7 +114,9 @@ static void state(struct server *s,int fd,int code) {
     append(&o,"\",\"model\":\"");append(&o,li?li->model:BW_BOARD_F7005);
     append(&o,"\",\"mode\":\"native\",\"notice\":\"");
     if(s->task.layout==BW_LAYOUT_F7015MV3)
-        append(&o,"F7015MV3 实验版，仅供内存验证，未启用闪存写入");
+        append(&o,enabled(s)?"F7015MV3 N19 实验版，直接写入尚未实机验证。请备份并保持供电。":
+            (s->p->nand.capabilities?"启动环境不符合 F7015MV3 N19 安装方案，已锁定写入":
+             "F7015MV3 只读模式，可校验固件或启动内存系统"));
     else if(!s->base_known)
         append(&o,"U-Boot 指纹不在已知白名单，继续刷机有风险，请自行判断");
     append(&o,"\",\"fingerprint_known\":");
@@ -116,7 +138,7 @@ static void state(struct server *s,int fd,int code) {
         append(&o,"\",\"self_name\":\"");quoted(&o,s->self_name);append(&o,"\"");
     }
     append(&o,",\"write_capable\":");
-    append(&o,((s->p->nand.capabilities&BW_REQUIRED)==BW_REQUIRED&&s->p->nand.erase&&
+    append(&o,((s->writer.capabilities&BW_REQUIRED)==BW_REQUIRED&&s->p->nand.erase&&
                s->p->nand.write_page)?"true":"false");
     append(&o,",\"can_confirm\":");append(&o,enabled(s)?"true":"false");
     append(&o,",\"can_reboot\":");append(&o,s->task.state==BW_QUEUED||s->task.state==BW_WRITING||
@@ -407,6 +429,10 @@ int bw_serve(struct bw_platform *p) {
      s.env_known=!bw_env_check_at(&s.writer,li->env_offset,li->env_size,p->scratch,
                                   p->scratch_capacity,&s.env,li->env_require_envver,env_error);}
 #endif
+    if(p->layout==BW_LAYOUT_F7015MV3&&
+       (!s.env_known||s.env.needs_repair||!s.env.crc_ok||
+        !f7015_bootcmd(p->scratch,li->env_size)||!enabled(&s)))
+        s.writer.capabilities=0;
     if(p->listen(p->context,0xc0a80901u,80))return -1;
     bw_set_poll(watchdog,&s);
     for(;;) {

@@ -205,6 +205,12 @@ static int validate(const void *v,size_t n,const char *base,uint32_t layout,stru
          * bw_execute() streams rootfs.ubi PEB by PEB while writing. */
         root_ubi=m[3].len>=4&&bw_be32(p+m[3].off)==0x55424923u;
         root_sqfs=m[3].len>=4&&bw_equal(p+m[3].off,"hsqs",4);
+        if(layout==BW_LAYOUT_F7015MV3) {
+            const uint8_t *sq=p+m[3].off;
+            if(!root_sqfs||m[3].len<96||bw_le32(sq+28)!=4||
+               bw_le32(sq+44)||bw_le32(sq+40)<96||bw_le32(sq+40)>m[3].len)
+                return bw_fail(error,"F7015MV3 requires an intact squashfs v4 sysupgrade root");
+        }
         if(!root_ubi&&!root_sqfs)
             return bw_fail(error,"root is neither a UBI image nor squashfs");
         if(root_ubi&&(m[3].len<BW_ERASE_SIZE||(m[3].len&(BW_ERASE_SIZE-1u))))

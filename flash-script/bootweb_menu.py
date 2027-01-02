@@ -258,7 +258,7 @@ def step1():
         print(f"机型串: {hint or '<空>'}")
 
         if boards.is_f7015(hint):
-            print("!! F7015MV3 仅支持 RAM 测试，禁止按其他机型安装。")
+            print("!! F7015MV3 请使用 f7015_stock.py 预检，禁止按其他机型安装。")
             return
         detected = boards.detect(r["label"] for r in rows)
         if detected is None:
@@ -426,7 +426,7 @@ def _check_image(p):
         header = f.read(64)
         magic = header[:4]
         if boards.is_f7015(header[32:64].decode("ascii", "ignore")):
-            print("!! F7015MV3 内存测试镜像禁止安装。")
+            print("!! F7015MV3 镜像禁止通过其他机型菜单安装。")
             return None
     if magic != UIMAGE_MAGIC:
         print(f"!! 不是 legacy uImage（magic={magic.hex()}）；"

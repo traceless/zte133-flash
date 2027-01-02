@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from host.platform import ACCEPT, CLOSE, INIT, LISTEN, NOW, POLL, RECV, SEND, Platform
 from host.core import ERASE, WRITE, LAYOUTS
 from host.simulator import SparseNand
-from fixtures import fit, fdt_f7005, fdt_f7015mv3, F7005_PREFIX, nand_seed, nand_seed_g7716, sys_parts_f7005, system
+from fixtures import meta, squashfs, fit, fdt_f7005, fdt_f7015mv3, F7005_PREFIX, nand_seed, nand_seed_g7716, sys_parts_f7005, system
 
 SELF_SLOT, SELF_SIZE = 0x4C0000, 0x40000
 
@@ -377,6 +377,74 @@ class NativeServiceTests(unittest.TestCase):
         self.assertIn("bad magic", transport.responses[0]["body"]["error"])
         self.assertEqual(transport.ramboot.raw[:8], b"\0" * 8)
         self.assertEqual(transport.responses[1]["status"], 200)
+
+    def n19(self, *, caps=0x1ff, command=None, damaged=False):
+        sys.path.insert(0, str(ROOT.parent / "flash-script"))
+        try:
+            from f7015_stock import BOOTCMD
+        finally:
+            sys.path.pop(0)
+        t = MemoryHTTP(self.lib, layout="f7015mv3", boot=b"M" * 0x200000, capabilities=caps)
+        body = (b"bootcmd=" + (command or BOOTCMD) + bytes(2)).ljust(0x20000 - 4, bytes(1))
+        t.nand.place(0x280000, struct.pack("<I", zlib.crc32(body) ^ int(damaged)) + body)
+        return t
+
+    @staticmethod
+    def n19_package(root=None):
+        board = "zte_f7015mv3"
+        return system({"CONTROL": b"BOARD=zte_f7015mv3\n", "kernel": fit(dtb=fdt_f7015mv3()),
+                       "root": root or squashfs()}, prefix="sysupgrade-" + board,
+                      metadata=meta(board=board, devices=("zte,f7015mv3", "zte,zxhn-f7015mv3")))
+
+    def test_n19_direct_flash(self):
+        t = self.n19()
+        data = self.n19_package()
+        confirm = "1\n" + hashlib.sha256(data).hexdigest() + "\n"
+        t.add("POST", "/api/upload", data)
+        t.add("POST", "/api/confirm", confirm)
+        def progress(phase, done, total):
+            if phase == "complete":
+                t.add("GET", "/api/state")
+        def closed(response):
+            body = response.get("body", {})
+            if response["path"] == "/api/state":
+                if body["state"] == "writing":
+                    t.add("GET", "/api/state")
+                elif body["state"] == "success":
+                    t.add("POST", "/api/reboot")
+        t.on_progress, t.on_close = progress, closed
+        self.assertEqual(t.run(), 0)
+        ready = t.responses[0]["body"]
+        self.assertTrue(ready["write_capable"] and ready["can_confirm"])
+        self.assertFalse(ready["self_supported"])
+        self.assertEqual(t.responses[-2]["body"]["state"], "success")
+        self.assertEqual(t.reboots, 1)
+        self.assertEqual(t.nand.read(39 << 20, 4), b"UBI#")
+        self.assertEqual(t.nand.read(23 << 20, 4), bytes.fromhex("d00dfeed"))
+        self.assertTrue(all(23 << 20 <= off < 255 << 20 for _, off in t.nand.events))
+
+    def test_n19_requires_installed_env_and_both_write_caps(self):
+        data = self.n19_package()
+        for kwargs in (dict(caps=0xff), dict(caps=0x17f), dict(command=b"zxboot"),
+                       dict(damaged=True), dict(command=b"zxboot\0bootcmd=zxboot")):
+            with self.subTest(**kwargs):
+                t = self.n19(**kwargs)
+                t.add("POST", "/api/upload", data)
+                t.add("POST", "/api/confirm", "1\n" + hashlib.sha256(data).hexdigest() + "\n")
+                self.assertEqual(t.run(), 0)
+                self.assertFalse(t.responses[0]["body"]["can_confirm"])
+                self.assertFalse(t.responses[0]["body"]["write_capable"])
+                self.assertEqual(t.responses[1]["status"], 409)
+                self.assertFalse(t.nand.events)
+
+    def test_n19_invalid_package_never_erases(self):
+        for data in (system(), self.n19_package(b"hsqs"), self.n19_package(squashfs()[:-1]),
+                     self.n19_package(b"UBI#" + bytes(131068))):
+            t = self.n19()
+            t.add("POST", "/api/upload", data)
+            self.assertEqual(t.run(), 0)
+            self.assertNotEqual(t.responses[0]["body"].get("state"), "ready")
+            self.assertFalse(t.nand.events)
 
     def test_f7015mv3_ramboot(self):
         transport = MemoryHTTP(self.lib, layout="f7015mv3", boot=b"M" * 0x200000)

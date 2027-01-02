@@ -252,6 +252,19 @@ class F7015MV3Tests(EngineHarness, unittest.TestCase):
         self.assertEqual(erased, set(range(23 << 20, 255 << 20, 0x20000)))
         self.assertTrue(all(23 << 20 <= off < 255 << 20 for _, off in nand.events))
 
+    def test_n19_stop_before_kernel_on_root_failure(self):
+        data = self.package()
+        for failure, off in (("bad", 23 << 20), ("bad", 39 << 20),
+                             ("fail_erase", 39 << 20), ("fail_write", 39 << 20)):
+            with self.subTest(failure=failure, off=off):
+                nand = SparseNand(b"M" * 0x200000, layout=self.layout)
+                getattr(nand, failure).add(off)
+                rc, error = self.execute(data, nand, self.layout)
+                self.assertNotEqual(rc, 0, error)
+                self.assertTrue(all(39 << 20 <= pos < 255 << 20 for _, pos in nand.events))
+                if failure == "bad":
+                    self.assertFalse(nand.events)
+
     def test_reject_cross_flash(self):
         with self.assertRaises(ValidationError):
             self.core.validate(system(), layout=self.layout)

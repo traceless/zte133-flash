@@ -9,10 +9,6 @@
 
 static size_t text_len(const char *p) {size_t n=0;while(p[n])n++;return n;}
 static int same(const char *a,const char *b) {while(*a&&*a==*b){a++;b++;}return *a==*b;}
-static int starts(const char *p,const char *q) {
-    while(*q)if(*p++!=*q++)return 0;
-    return 1;
-}
 static int all_byte(const uint8_t *p,size_t n,uint8_t v) {
     while(n--)if(*p++!=v)return 0;
     return 1;
@@ -20,9 +16,13 @@ static int all_byte(const uint8_t *p,size_t n,uint8_t v) {
 /* Value of key in the block, or 0 when absent. */
 static const char *value(const uint8_t *blk,uint32_t size,const char *key,size_t klen) {
     const char *p=(const char *)blk+4,*end=(const char *)blk+size;
-    while(p<end&&*p) {
-        if(starts(p,key)&&p[klen]=='=')return p+klen+1;
-        p+=text_len(p)+1;
+    while(p<end&&*p&&(uint8_t)*p!=0xff) {
+        const char *item=p;
+        while(p<end&&*p)p++;
+        if(p==end)return 0;
+        if((size_t)(p-item)>klen&&item[klen]=='='&&bw_equal(item,key,klen))
+            return item+klen+1;
+        p++;
     }
     return 0;
 }

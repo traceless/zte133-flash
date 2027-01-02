@@ -61,7 +61,7 @@ def main():
                              "(BW_F7005_WRITE_TEST=1; requires --vendor-ram)")
     args = parser.parse_args()
     if args.board == "f7015mv3" and args.vendor_write:
-        parser.error("F7015MV3 is RAM-only pending hardware validation")
+        print("Experimental F7015MV3 N19 writer: NAND callbacks not yet hardware-tested.")
     if args.vendor_write:
         args.vendor_ram = True
     if args.f7005_write_test and not args.vendor_ram:
@@ -89,6 +89,10 @@ def main():
                     '-DBW_BASE_G7716="' + args.g7716_base + '"',
                     "-o", str(build / ("bootweb" + suffix))], check=True)
     if args.test_core:
+        guard = build / ("f7015-guard.exe" if sys.platform == "win32" else "f7015-guard")
+        subprocess.run([str(zig), "cc", *host_flags, str(ROOT / "tests/f7015_guard.c"),
+                        "-o", str(guard)], check=True)
+        subprocess.run([str(guard)], check=True)
         subprocess.run([*command, '-DBW_TEST_BASE="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_F7005="' + fake_f7005 + '"',
                         '-DBW_TEST_BASE_SG350H="' + fake_sg350h + '"',

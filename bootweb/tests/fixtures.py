@@ -168,6 +168,9 @@ def squashfs(length=300000):
     data = bytearray(b"\xff" * length)
     data[0:4] = b"hsqs"
     struct.pack_into("<I", data, 4, length)
+    if length >= 96:
+        struct.pack_into("<HH", data, 28, 4, 0)
+        struct.pack_into("<Q", data, 40, length)
     return bytes(data)
 
 
